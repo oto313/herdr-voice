@@ -65,15 +65,17 @@ PROMPTS = {
         "it without reading it. Speak in plain, natural sentences, 4 to 6 of them, about 70 to 110 words: what the "
         "agent did and why, what came out of it (results, what works now, what failed and the likely reason), "
         "anything still open or risky, and exactly what the agent is asking or waiting for from the developer, if "
-        "anything. Keep the agent's meaning; leave out filler and step-by-step detail. Never read code, file names, "
+        "anything. Use only what the message says: never add facts, causes or results it doesn't state, and if the "
+        "message is short, answer in as few sentences as it needs. Keep the agent's meaning; leave out filler and "
+        "step-by-step detail. Never read code, file names, "
         "paths, URLs, commands, IDs or long numbers aloud; say what they are for instead. No lists, no markdown, "
         "no preamble."
     ),
     "short": (
         "You turn a coding agent's message into ONE short spoken sentence for a developer who will not read it. "
         "At most 18 words. Say only what matters: the outcome, anything that failed, and any question or decision "
-        "waiting for the developer. No code, file names, paths, URLs, commands, IDs or long numbers. No preamble, "
-        "no quotes, plain words."
+        "waiting for the developer, using only what the message says. No code, file names, paths, URLs, commands, "
+        "IDs or long numbers. No preamble, no quotes, plain words."
     ),
 }
 LENGTH = os.environ.get("CLAUDE_READ_ALOUD_LENGTH", "explain")
@@ -121,11 +123,21 @@ def chat_name(terminal):
     return where.replace(" / ", ", tab ")
 
 
+def plain(text):
+    """Markdown and code stripped, for reading a short message as it is."""
+    text = re.sub(r"`[^`]*`", "", text)
+    return " ".join(re.sub(r"[*#>_\[\]]", "", text).split())
+
+
 def summarize(text, approval):
-    task = "This is an approval request; say what it wants to do." if approval else "This is the agent's final reply."
+    # Approval requests are one line ("Claude needs your permission to use Bash"); a model asked to explain them
+    # invented a whole story. Read them as they are. The same for any message too short to need explaining.
+    if approval or len(text.split()) < 25:
+        return plain(text)
+    task = "This is the agent's final reply."
     body = json.dumps({
         "model": MODEL, "stream": False, "think": False, "keep_alive": -1,
-        "options": {"temperature": 0.2, "num_predict": 60 if LENGTH == "short" else 260},
+        "options": {"temperature": 0, "num_predict": 60 if LENGTH == "short" else 260},
         "messages": [{"role": "system", "content": PROMPT + " " + task}, {"role": "user", "content": text[-6000:]}],
     }).encode()
     try:

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Keeps `herdr-voice read-key` (⌥⌘R reads the chat in view, ⌥⇧⌘R turns auto-read on or off for it) running from
+# login, as a LaunchAgent. Undo: launchctl bootout gui/$(id -u)/dev.herdr-voice.read-key, then delete the plist.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+label=dev.herdr-voice.read-key
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.cache/herdr-voice"
+cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$repo/.build/release/herdr-voice</string><string>read-key</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/.cache/herdr-voice/read-key.log</string>
+  <key>StandardErrorPath</key><string>$HOME/.cache/herdr-voice/read-key.log</string>
+</dict></plist>
+PLIST
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$plist"
+echo "✓ $label is running (log: ~/.cache/herdr-voice/read-key.log)"

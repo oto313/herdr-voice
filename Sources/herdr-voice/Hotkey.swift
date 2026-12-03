@@ -58,6 +58,22 @@ enum Hotkey {
         }
     }
 
+    /// The read-aloud key (⌥⌘R; HERDR_VOICE_READ_KEYCODE picks another key, modifiers stay ⌥⌘).
+    static let readLabel = "⌥⌘R"
+    static let read: UInt32 = 3
+    static func registerRead(_ onPress: @escaping () -> Void) -> Bool {
+        let keyCode = UInt32(ProcessInfo.processInfo.environment["HERDR_VOICE_READ_KEYCODE"] ?? "") ?? UInt32(kVK_ANSI_R)
+        return register(id: read, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey), onPress)
+    }
+
+    /// Auto-read on or off for the chat in view: the read key with ⇧ (⌥⇧⌘R).
+    static let autoLabel = "⌥⇧⌘R"
+    static let auto: UInt32 = 4
+    static func registerAutoToggle(_ onPress: @escaping () -> Void) -> Bool {
+        let keyCode = UInt32(ProcessInfo.processInfo.environment["HERDR_VOICE_READ_KEYCODE"] ?? "") ?? UInt32(kVK_ANSI_R)
+        return register(id: auto, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey | shiftKey), onPress)
+    }
+
     /// Grabs plain Esc while `active`, releases it otherwise. Cheap to call every frame.
     static func setStopKey(active: Bool, _ onPress: @escaping () -> Void) {
         if active, refs[stop] == nil {

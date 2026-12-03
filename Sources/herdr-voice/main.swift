@@ -37,6 +37,7 @@ if args.count > 1 {
     case "install-command": exit(installCommand())
     case "uninstall-command": exit(uninstallCommand())
     case "stop": exit(stopRunning())
+    case "read-key": runReadKey() // never returns
     case "help", "--help", "-h":
         print("""
         herdr-voice                    start the voice (in Herdr: in a pane below this one)
@@ -47,6 +48,7 @@ if args.count > 1 {
         herdr-voice install-command    put herdr-voice on your PATH (~/.local/bin)
         herdr-voice uninstall-command  undo install-command
         herdr-voice tool [NAME JSON]   run one of the voice's tools by hand
+        herdr-voice read-key           only a hotkey (⌥⌘R): read the chat in view aloud in one sentence
         herdr-voice --orb-demo         show the orb only
         """)
         exit(0)

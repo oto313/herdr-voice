@@ -15,7 +15,7 @@ export type WireMessage =
   | { type: "session.update"; session: SessionUpdate }
   | { type: "input.begin"; epoch: number; utterance_id: string }
   | { type: "input.append"; epoch: number; utterance_id: string; audio: string }
-  | { type: "input.commit"; epoch: number; utterance_id: string }
+  | { type: "input.commit"; epoch: number; utterance_id: string; final?: boolean }
   | { type: "input.clear"; epoch: number }
   | { type: "conversation.text"; epoch: number; text: string; expects_reply: boolean }
   | { type: "tool.outputs"; epoch: number; outputs: ToolOutput[] }
@@ -99,7 +99,7 @@ export class BridgeSession {
       return this.append(message.audio);
     case "input.commit":
       this.requireUtterance(message.epoch, message.utterance_id);
-      return this.commit();
+      return this.commit(message.final === true);
     case "input.clear":
       if (!Number.isSafeInteger(message.epoch) || message.epoch < this.epoch) return;
       this.epoch = message.epoch;
@@ -153,7 +153,8 @@ export class BridgeSession {
     utterance.chunks.push(data);
   }
 
-  private async commit(): Promise<void> {
+  /** final: hold-to-talk released the key, so the utterance is over even if it doesn't read as a finished sentence. */
+  private async commit(final = false): Promise<void> {
     const utterance = this.utterance!;
     const generation = this.inputGeneration;
     const clears = this.clears;
@@ -177,7 +178,7 @@ export class BridgeSession {
     }
     this.held = undefined;
     if (isJunk(text)) return;
-    if (endsMidThought(text) && audio.length < MAX_HELD_SAMPLES) {
+    if (!final && endsMidThought(text) && audio.length < MAX_HELD_SAMPLES) {
       this.hold({ audio, text, epoch: utterance.epoch, id: utterance.id });
       return;
     }

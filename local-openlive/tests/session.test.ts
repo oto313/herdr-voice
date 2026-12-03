@@ -338,6 +338,16 @@ describe("phantom microphone turns (#82)", () => {
     expect(heard(events)).toEqual(["Close the build pane and"]);
   });
 
+  it("sends a final (hold-to-talk) turn at once, finished sentence or not", async () => {
+    vi.useFakeTimers();
+    const { session, events } = harness({ transcribe: async () => "Close the build pane and" });
+    await session.handle(setup());
+    await session.handle({ type: "input.begin", epoch: 1, utterance_id: "a" });
+    for (const audio of packets(600)) await session.handle({ type: "input.append", epoch: 1, utterance_id: "a", audio });
+    await session.handle({ type: "input.commit", epoch: 1, utterance_id: "a", final: true });
+    expect(heard(events)).toEqual(["Close the build pane and"]);
+  });
+
   it("joins a segment still being transcribed into the next one instead of dropping it", async () => {
     let first!: (text: string) => void;
     const lengths: number[] = [];

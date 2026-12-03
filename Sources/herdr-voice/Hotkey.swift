@@ -9,6 +9,7 @@ enum Hotkey {
     static let stop: UInt32 = 2
 
     private static var handlers: [UInt32: () -> Void] = [:]
+    private static var releaseHandlers: [UInt32: () -> Void] = [:]
     private static var refs: [UInt32: EventHotKeyRef] = [:]
     private static var installed = false
     private static var warnedStop = false
@@ -20,6 +21,17 @@ enum Hotkey {
         let keyCode = UInt32(ProcessInfo.processInfo.environment["HERDR_VOICE_HOTKEY_KEYCODE"] ?? "") ?? UInt32(kVK_ANSI_M)
         if !register(id: mute, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey), onPress) {
             log("⚠ could not register \(label); click the orb to mute")
+        }
+    }
+
+    /// Hold-to-talk on the same key: `down(true)` when pressed, `down(false)` when released. Key repeat sends more
+    /// presses, so the handler must treat them as one.
+    static func registerHold(_ down: @escaping (Bool) -> Void) {
+        let keyCode = UInt32(ProcessInfo.processInfo.environment["HERDR_VOICE_HOTKEY_KEYCODE"] ?? "") ?? UInt32(kVK_ANSI_M)
+        if register(id: mute, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey), { down(true) }) {
+            releaseHandlers[mute] = { down(false) }
+        } else {
+            log("⚠ could not register \(label); click the orb to mute and unmute")
         }
     }
 
@@ -54,13 +66,18 @@ enum Hotkey {
     private static func installHandlerOnce() {
         guard !installed else { return }
         installed = true
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var id = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            Hotkey.handlers[id.id]?()
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+                Hotkey.releaseHandlers[id.id]?()
+            } else {
+                Hotkey.handlers[id.id]?()
+            }
             return noErr
-        }, 1, &spec, nil, nil)
+        }, specs.count, &specs, nil, nil)
     }
 }

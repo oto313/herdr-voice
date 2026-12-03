@@ -273,7 +273,12 @@ let orb = Orb(onClick: { session.toggleMute() }, menuChoices: modelChoices, onQu
     // A moment for the WebSocket close frame to go out.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) }
 })
-Hotkey.registerMute { session.toggleMute() }
+if session.pushToTalk {
+    Hotkey.registerHold { session.talk($0) }
+    log("🎙  hold-to-talk: hold \(Hotkey.label) while you speak; nothing else is heard")
+} else {
+    Hotkey.registerMute { session.toggleMute() }
+}
 
 // Pin the orb to the terminal window showing Herdr; HERDR_VOICE_ORB_PIN=0 keeps it in the screen corner.
 let windowTracker = WindowTracker()

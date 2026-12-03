@@ -126,8 +126,14 @@ final class Realtime {
         var wire: Wire?
         /// The last time the mic heard a speech-loud chunk (above the gate's opening level).
         var lastLoud = Date.distantPast
+        /// Hold-to-talk: the key is down.
+        var talking = false
     }
     private let micShared = OSAllocatedUnfairLock(initialState: MicShared())
+    /// HERDR_VOICE_PUSH_TO_TALK=1: only what's said while the hotkey is held is sent (see PushToTalk).
+    let pushToTalk = PushToTalk.enabled(ProcessInfo.processInfo.environment)
+    /// Mic queue only.
+    private var ptt = PushToTalk()
     /// Closed on purpose because nobody was talking; any speech (or an agent report) reopens it.
     private(set) var dormant = false
     /// A reconnect is already scheduled by the backoff.
@@ -169,18 +175,32 @@ final class Realtime {
         }
         if muted {
             gate.reset()
+            ptt = PushToTalk()
             return
         }
-        let wasOpen = gate.isOpen
-        let rawLevel = level
-        echoReference = EchoGuard.reference(previous: echoReference, playback: audio.outLevel)
-        let level = local ? EchoGuard.level(level, playback: echoReference, floor: gate.noiseFloor, ratio: echoRatio) : level
-        if gated && level > gate.openThreshold { micShared.withLock { $0.lastLoud = Date() } }
-        let useGate = gated || local
-        let chunks = useGate ? gate.process(b64, level: level, holdOpen: local ? false : midTurn) : [b64]
-        let opened = gate.isOpen && !wasOpen
-        let closed = wasOpen && !gate.isOpen
-        if gateDebug && useGate { debugMeter(level: rawLevel, opened: opened, closed: closed) }
+        let chunks: [String], opened: Bool, closed: Bool, useGate: Bool
+        if pushToTalk {
+            // The key decides, not the level: held means speaking (and counts as a heard onset, so pressing it
+            // interrupts the voice); released ends the utterance now.
+            let held = micShared.withLock { state -> Bool in
+                if state.talking { state.lastLoud = Date() }
+                return state.talking
+            }
+            let step = ptt.step(held: held)
+            guard step.send else { return }
+            (chunks, opened, closed, useGate) = ([b64], step.opened, step.closed, true)
+        } else {
+            let wasOpen = gate.isOpen
+            let rawLevel = level
+            echoReference = EchoGuard.reference(previous: echoReference, playback: audio.outLevel)
+            let level = local ? EchoGuard.level(level, playback: echoReference, floor: gate.noiseFloor, ratio: echoRatio) : level
+            if gated && level > gate.openThreshold { micShared.withLock { $0.lastLoud = Date() } }
+            useGate = gated || local
+            chunks = useGate ? gate.process(b64, level: level, holdOpen: local ? false : midTurn) : [b64]
+            opened = gate.isOpen && !wasOpen
+            closed = wasOpen && !gate.isOpen
+            if gateDebug && useGate { debugMeter(level: rawLevel, opened: opened, closed: closed) }
+        }
         guard !chunks.isEmpty else { return }
         let stream = { [weak self] (wire: Wire, local: Bool) in
             guard let self else { return }
@@ -333,7 +353,8 @@ final class Realtime {
         if hadSession || attempts > 0 {
             log("↻ reconnecting to \(provider.rawValue)")
         } else {
-            log("● connecting to \(provider.rawValue) — speak any time, \(Hotkey.label) mutes, Esc stops speech")
+            log(pushToTalk ? "● connecting to \(provider.rawValue) — hold \(Hotkey.label) while you talk, Esc stops speech"
+                           : "● connecting to \(provider.rawValue) — speak any time, \(Hotkey.label) mutes, Esc stops speech")
         }
         receive(task)
         startKeepalive(task)
@@ -461,6 +482,16 @@ final class Realtime {
         guard let s = socket else { return }
         socket = nil
         s.cancel(with: .normalClosure, reason: nil)
+    }
+
+    /// Hold-to-talk key down (true) or up (false).
+    func talk(_ down: Bool) {
+        let changed = micShared.withLock { state -> Bool in
+            defer { state.talking = down }
+            return state.talking != down
+        }
+        guard changed else { return } // key repeat
+        if down, muted { toggleMute() } // holding the key always means listening
     }
 
     func toggleMute() {

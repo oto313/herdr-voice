@@ -43,6 +43,9 @@ public final class LocalWire: Wire {
     private var epoch = 0
     private var utteranceID: String?
 
+    /// Hold-to-talk: releasing the key ends the utterance, so the bridge needn't wait for a sentence to finish.
+    public var finalCommits = PushToTalk.enabled(ProcessInfo.processInfo.environment)
+
     public init() {}
 
     public func isCurrent(epoch candidate: Int) -> Bool {
@@ -80,7 +83,9 @@ public final class LocalWire: Wire {
             return [["type": "input.append", "utterance_id": utteranceID, "epoch": epoch, "audio": audio]]
         case .audioPaused:
             guard let utteranceID else { return [] }
-            return [["type": "input.commit", "utterance_id": utteranceID, "epoch": epoch]]
+            var commit: [String: Any] = ["type": "input.commit", "utterance_id": utteranceID, "epoch": epoch]
+            if finalCommits { commit["final"] = true }
+            return [commit]
         case .clearInput:
             epoch += 1
             utteranceID = nil

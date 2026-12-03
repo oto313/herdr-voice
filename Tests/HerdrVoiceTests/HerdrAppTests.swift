@@ -227,3 +227,13 @@ private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeH
     let out = call("list_workspaces", [:], app: FakeApp())
     #expect(out.contains(#""current":true"#) && out.contains("HCP-18283: Intake tests"))
 }
+
+@Test func holdToTalkSendsExactlyWhileHeldAndEndsOnRelease() {
+    var p = PushToTalk()
+    #expect(p.step(held: false) == .init(send: false, opened: false, closed: false))
+    #expect(p.step(held: true) == .init(send: true, opened: true, closed: false))
+    #expect(p.step(held: true) == .init(send: true, opened: false, closed: false))
+    #expect(p.step(held: false) == .init(send: true, opened: false, closed: true))
+    #expect(p.step(held: false) == .init(send: false, opened: false, closed: false))
+    #expect(PushToTalk.enabled(["HERDR_VOICE_PUSH_TO_TALK": "1"]) && !PushToTalk.enabled([:]))
+}

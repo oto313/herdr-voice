@@ -823,7 +823,7 @@ final class Realtime {
         toolsRunning += 1
         let id = connection
         DispatchQueue.global().async {
-            let outcome = HerdrTools.call(name, arguments: args, userInitiated: userInitiated)
+            let outcome = HerdrApp.dispatch(name, arguments: args, userInitiated: userInitiated)
             DispatchQueue.main.async {
                 self.toolsRunning -= 1
                 if let target = outcome.watch { self.watch(target) }
@@ -846,7 +846,7 @@ final class Realtime {
 
     private func watch(_ target: String) {
         guard busyAgents.insert(target).inserted else { return }
-        HerdrTools.settle(target) { report in
+        HerdrApp.dispatchSettle(target) { report in
             DispatchQueue.main.async {
                 self.busyAgents.remove(target)
                 log("← \(target) settled")

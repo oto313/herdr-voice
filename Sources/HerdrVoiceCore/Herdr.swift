@@ -10,7 +10,10 @@ public enum HerdrTools {
         ["type": "boolean", "description": "true only on the second call, after the developer said yes"]
 
     /// Tools offered to the voice model. `run_shell` is only offered when HERDR_VOICE_SHELL=1.
-    public static var schemas: [[String: Any]] { schemas(includeShell: shellEnabled) }
+    public static var schemas: [[String: Any]] {
+        let all = schemas(includeShell: shellEnabled)
+        return HerdrApp.enabled ? HerdrApp.schemas(all) : all
+    }
 
     public static func schemas(includeShell: Bool) -> [[String: Any]] {
         // Typed groups joined, not one long `+` chain: CI's compiler timed out type-checking that.

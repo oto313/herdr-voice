@@ -20,6 +20,10 @@ if let dir = ProcessInfo.processInfo.environment["HERDR_PLUGIN_CONFIG_DIR"] {
     }
 }
 
+// In the Herdr desktop app, drive it through hc and herdr-app (see HerdrApp). Decided here, not in the library,
+// so tests run the same inside and outside the app.
+if let choice = HerdrApp.detect(ProcessInfo.processInfo.environment) { setenv("HERDR_VOICE_BACKEND", choice, 0) }
+
 let env = ProcessInfo.processInfo.environment
 let args = CommandLine.arguments
 let providerName = args.firstIndex(of: "--provider").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
@@ -86,8 +90,14 @@ if args.count > 1, args[1] == "tool" {
         }
         exit(0)
     }
-    let outcome = HerdrTools.call(args[2], arguments: args.count > 3 ? args[3] : "{}")
+    let outcome = HerdrApp.dispatch(args[2], arguments: args.count > 3 ? args[3] : "{}")
     print(outcome.output)
+    // prompt_agent, answer_agent: wait here for the report the voice would get when the agent settles.
+    if let target = outcome.watch {
+        let finished = DispatchSemaphore(value: 0)
+        HerdrApp.dispatchSettle(target) { print($0); finished.signal() }
+        finished.wait()
+    }
     // watch_pane: wait here for what the voice would hear later.
     if let watch = outcome.paneWatch {
         let finished = DispatchSemaphore(value: 0)

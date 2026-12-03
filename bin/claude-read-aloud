@@ -30,6 +30,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import urllib.request
@@ -183,11 +184,12 @@ def stop_speaking():
     except OSError:
         pass
     stopped = False
-    for pid in reversed(pids):  # say first, then the run that started it
+    for i, pid in enumerate(reversed(pids)):  # the player or renderer first, then the run that started it
         if pid == os.getpid():
             continue
         try:
-            os.killpg(pid, 15) if pid == pids[-1] and len(pids) > 1 else os.kill(pid, 15)
+            # Helpers (say, afplay) run in their own process group; the run itself is one process.
+            os.killpg(pid, 15) if i < len(pids) - 1 else os.kill(pid, 15)
             stopped = True
         except OSError:
             pass
@@ -206,13 +208,25 @@ def speak(sentence):
             args += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
         if not os.path.exists(SPEAKING):  # stopped while waiting for the previous one to finish
             claim()
-        p = subprocess.Popen(args + [sentence], start_new_session=True)
-        with open(SPEAKING, "a") as f:
-            f.write(" " + str(p.pid))
+        # Rendered to a file first, then played: `say` synthesizing while it plays (Premium voices especially)
+        # stutters for a few milliseconds whenever the Mac is briefly busy.
+        audio = os.path.join(os.path.dirname(LOCK), f"read-aloud-{os.getpid()}.aiff")
+
+        def step(command):
+            p = subprocess.Popen(command, start_new_session=True)
+            with open(SPEAKING, "a") as f:
+                f.write(" " + str(p.pid))
+            return p.wait(timeout=180)
+
         try:
-            p.wait(timeout=180)
+            if step(args + ["-o", audio, sentence]) == 0 and os.path.exists(SPEAKING):
+                step(["afplay", audio])
         finally:
             release()
+            try:
+                os.remove(audio)
+            except OSError:
+                pass
 
 
 def sentence_for(terminal, text, approval):
@@ -295,6 +309,7 @@ def read(terminal):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # --stop: exit through finally, removing the audio file
     try:
         if len(sys.argv) > 1 and sys.argv[1] == "--read":
             read(sys.argv[2] if len(sys.argv) > 2 else None)

@@ -1,0 +1,61 @@
+// read-aloud: a bottom-bar chip that says whether auto-read is on for the chat in view, and switches it.
+//
+// Auto-read (herdr-voice's claude-read-aloud) speaks a one-line summary of a chat each time it finishes, but only
+// for chats it's turned on for, and only while that chat is in view. The chip shows it for the focused chat: a
+// speaker in accent with "Auto" when on, a dimmed muted speaker when off, nothing when no chat is in view. A click
+// turns it on or off (the script says which aloud); ⌥⇧⌘R does the same from anywhere (herdr-voice read-key).
+
+import { View, div, svg } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { focused, readTextFile, exec, home, theme } from "herdr";
+
+const SCRIPT = () => home() + "/repos/personal/herdr-voice/bin/claude-read-aloud";
+const marker = (terminal) => home() + "/.cache/herdr-voice/auto/" + terminal.replace(/[^\w.-]/g, "_");
+
+export default class ReadAloud extends View {
+  init(_props, cx) {
+    this.terminal = null;
+    this.on = false;
+    this.busy = false;
+    this.check(cx);
+    cx.timer.every(1000, (cx) => this.check(cx));
+  }
+
+  /** The chat in view and whether its marker exists; redraws only on a change. */
+  async check(cx) {
+    const terminal = focused()?.terminal ?? null;
+    const on = terminal ? (await readTextFile(marker(terminal))) !== null : false;
+    if (terminal !== this.terminal || on !== this.on) {
+      this.terminal = terminal;
+      this.on = on;
+      cx.notify();
+    }
+  }
+
+  async toggle(cx) {
+    if (!this.terminal || this.busy) return;
+    this.busy = true;
+    this.on = !this.on; // show it at once; the script also says it aloud
+    cx.notify();
+    try { await exec(SCRIPT(), ["--toggle-auto", this.terminal], { timeout: 30000 }); } catch { /* shown by check */ }
+    this.busy = false;
+    this.check(cx);
+  }
+
+  render(cx) {
+    const t = theme();
+    if (!this.terminal) return div().size_full();
+    const tip = this.on ? "Auto-read is on for this chat: click to turn it off (⌥⇧⌘R)"
+                        : "Auto-read is off for this chat: click to turn it on (⌥⇧⌘R); ⌥⌘R reads it once";
+    const color = this.on ? t.accent : t.dim;
+    return h_flex().id("read-aloud-root").size_full().items_center().justify_center()
+      .child(h_flex().id("read-aloud-chip").tooltip(tip).accessibility_label(tip).h(20).px(7).gap(5).items_center()
+        .rounded(6).text_size(11.5).cursor_pointer().text_color(color)
+        .when(this.on, (e) => e.bg(t.accent + "22"))
+        .hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => this.toggle(cx))
+        .child(svg(this.on ? "mods/read-aloud/speaker.svg" : "mods/read-aloud/speaker-off.svg").size(13).text_color(color))
+        .child(div().child(this.on ? "Auto" : "Read")));
+  }
+}

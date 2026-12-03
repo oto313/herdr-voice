@@ -132,33 +132,62 @@ def plain(text):
     return " ".join(re.sub(r"[*#>_\[\]]", "", text).split())
 
 
-def summarize(text, approval):
+SENTENCE_END = re.compile(r"(?<=[.!?:;])[\"')\]]*\s+")
+
+
+def sentences(text):
+    """Complete sentences of `text` and the unfinished rest."""
+    parts = SENTENCE_END.split(text)
+    return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
+
+
+def explain(text, approval):
+    """The explanation as it's written, a sentence at a time, so speech can start before the model is done."""
     # Approval requests are one line ("Claude needs your permission to use Bash"); a model asked to explain them
     # invented a whole story. Read them as they are. The same for any message too short to need explaining.
     if approval or len(text.split()) < 25:
-        return plain(text)
-    task = "This is the agent's final reply."
+        yield plain(text)
+        return
     body = json.dumps({
-        "model": MODEL, "stream": False, "think": False, "keep_alive": -1,
+        "model": MODEL, "stream": True, "think": False, "keep_alive": -1,
         "options": {"temperature": 0, "num_predict": 60 if LENGTH == "short" else 260},
-        "messages": [{"role": "system", "content": PROMPT + " " + task}, {"role": "user", "content": text[-6000:]}],
+        "messages": [{"role": "system", "content": PROMPT + " This is the agent's final reply."},
+                     {"role": "user", "content": text[-6000:]}],
     }).encode()
+    said = False
+    rest = ""
     try:
         req = urllib.request.Request(OLLAMA, body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=60) as r:
-            out = json.load(r)["message"]["content"]
+            for line in r:
+                rest += json.loads(line).get("message", {}).get("content", "")
+                done, rest = sentences(rest)
+                for sentence in done:
+                    said = True
+                    yield sentence.strip('"')
     except Exception as e:
         log(f"summary failed: {e}")
-        out = ""
-    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().strip('"')
-    if not out:  # fall back to the first sentence, shortened
+    rest = re.sub(r"<think>.*?</think>", "", rest, flags=re.S).strip().strip('"')
+    if rest:
+        said = True
+        yield rest
+    if not said:  # the model failed: fall back to the first sentence, shortened
         first = re.split(r"(?<=[.!?])\s", re.sub(r"[`*#>\[\]_]", "", text).strip(), maxsplit=1)[0]
-        out = " ".join(first.split()[:18 if LENGTH == "short" else 80])
-    return out
+        yield " ".join(first.split()[:18 if LENGTH == "short" else 80])
+
+
+def chunks_for(terminal, text, approval):
+    """What to say, in pieces: the chat's name first (it's ready at once), then the explanation as it comes."""
+    name = chat_name(terminal)
+    if approval:
+        yield f"{name or 'This chat'} needs approval."
+    elif name:
+        yield name + "."
+    yield from explain(text, approval)
 
 
 def claim():
-    """Marks this run as the one reading (or preparing to): --stop then ends it, summary and all."""
+    """Marks this run as the one reading (or preparing to): --stop then ends it, rendering and playing included."""
     os.makedirs(os.path.dirname(SPEAKING), exist_ok=True)
     with open(SPEAKING, "w") as f:
         f.write(str(os.getpid()))
@@ -166,75 +195,118 @@ def claim():
 
 def release():
     try:
-        pids = open(SPEAKING).read().split()
-        if pids and pids[0] == str(os.getpid()):
+        if open(SPEAKING).read().strip() == str(os.getpid()):
             os.remove(SPEAKING)
     except OSError:
         pass
 
 
 def stop_speaking():
-    """True if something was being read or prepared (and is now stopped)."""
+    """True if something was being read or prepared (and is now stopped). The run cleans up its own helpers."""
     try:
-        pids = [int(p) for p in open(SPEAKING).read().split()]
-    except (OSError, ValueError):
+        pid = int(open(SPEAKING).read().split()[0])
+    except (OSError, ValueError, IndexError):
         return False
     try:
         os.remove(SPEAKING)
     except OSError:
         pass
-    stopped = False
-    for i, pid in enumerate(reversed(pids)):  # the player or renderer first, then the run that started it
-        if pid == os.getpid():
-            continue
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+        return True
+    except OSError:
+        return False
+
+
+HELPERS = set()  # say and afplay processes of this run, ended on --stop
+
+
+def stop_helpers(*_):
+    for p in list(HELPERS):
         try:
-            # Helpers (say, afplay) run in their own process group; the run itself is one process.
-            os.killpg(pid, 15) if i < len(pids) - 1 else os.kill(pid, 15)
-            stopped = True
+            os.killpg(p.pid, signal.SIGTERM)
         except OSError:
             pass
-    return stopped
+    sys.exit(0)
 
 
-def speak(sentence):
-    if os.environ.get("CLAUDE_READ_ALOUD_DRYRUN") == "1":
-        print(sentence)
-        return
-    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-    with open(LOCK, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time, never over each other
-        args = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200")]
-        if os.environ.get("CLAUDE_READ_ALOUD_VOICE"):
-            args += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
-        if not os.path.exists(SPEAKING):  # stopped while waiting for the previous one to finish
-            claim()
-        # Rendered to a file first, then played: `say` synthesizing while it plays (Premium voices especially)
-        # stutters for a few milliseconds whenever the Mac is briefly busy.
-        audio = os.path.join(os.path.dirname(LOCK), f"read-aloud-{os.getpid()}.aiff")
+def helper(command):
+    p = subprocess.Popen(command, start_new_session=True)
+    HELPERS.add(p)
+    try:
+        return p.wait(timeout=180)
+    finally:
+        HELPERS.discard(p)
 
-        def step(command):
-            p = subprocess.Popen(command, start_new_session=True)
-            with open(SPEAKING, "a") as f:
-                f.write(" " + str(p.pid))
-            return p.wait(timeout=180)
 
+def sweep():
+    """Removes audio files of runs that were stopped mid-render (the file can appear after their cleanup)."""
+    folder = os.path.dirname(LOCK)
+    for name in os.listdir(folder):
+        m = re.match(r"read-aloud-(\d+)-\d+\.aiff$", name)
+        if not m:
+            continue
         try:
-            if step(args + ["-o", audio, sentence]) == 0 and os.path.exists(SPEAKING):
-                step(["afplay", audio])
-        finally:
-            release()
+            os.kill(int(m.group(1)), 0)  # still running: its own cleanup will run
+        except OSError:
             try:
-                os.remove(audio)
+                os.remove(os.path.join(folder, name))
             except OSError:
                 pass
 
 
-def sentence_for(terminal, text, approval):
-    name = chat_name(terminal)
-    summary = summarize(text, approval)
-    if approval:
-        return f"{name or 'This chat'} needs approval: {summary}"
-    return f"{name}: {summary}" if name else summary
+def speak(chunks, label):
+    """Says the pieces as they come: each is rendered to a file while the one before it plays, so speech starts after
+    the first sentence, and nothing is synthesized while playing (that stuttered for a few milliseconds whenever the
+    Mac was briefly busy)."""
+    if os.environ.get("CLAUDE_READ_ALOUD_DRYRUN") == "1":
+        text = " ".join(chunks)
+        print(text)
+        log(f"{label}: {text}")
+        return
+    import queue
+    import threading
+
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    with open(LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one at a time, never over each other
+        if not os.path.exists(SPEAKING):  # stopped while waiting for the previous one to finish
+            claim()
+        sweep()
+        say = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200")]
+        if os.environ.get("CLAUDE_READ_ALOUD_VOICE"):
+            say += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
+        ready = queue.Queue()
+        spoken = []
+        files = []
+
+        def render():
+            try:
+                for i, chunk in enumerate(chunks):
+                    if not chunk:
+                        continue
+                    spoken.append(chunk)
+                    audio = os.path.join(os.path.dirname(LOCK), f"read-aloud-{os.getpid()}-{i}.aiff")
+                    files.append(audio)
+                    if helper(say + ["-o", audio, chunk]) == 0:
+                        ready.put(audio)
+            finally:
+                ready.put(None)
+
+        threading.Thread(target=render, daemon=True).start()
+        try:
+            while (audio := ready.get()) is not None:
+                helper(["afplay", audio])
+        finally:
+            release()
+            for f in files:
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            log(f"{label}: {' '.join(spoken)}")
 
 
 def hook():
@@ -259,9 +331,7 @@ def hook():
         os.path.exists(auto_marker(terminal)) and focused_terminal() == terminal)
     if auto and not os.path.exists(MUTE):
         claim()
-        sentence = sentence_for(terminal, text, approval)
-        log(f"{kind} {terminal}: {sentence}")
-        speak(sentence)
+        speak(chunks_for(terminal, text, approval), f"{kind} {terminal}")
 
 
 def auto_marker(terminal):
@@ -272,17 +342,17 @@ def toggle_auto(terminal):
     """Auto-read on or off for one chat; says which, so the key needs no other feedback."""
     terminal = terminal or focused_terminal()
     if not terminal:
-        speak("No chat is in view.")
+        speak(["No chat is in view."], "note")
         return
     marker = auto_marker(terminal)
     name = chat_name(terminal) or "this chat"
     if os.path.exists(marker):
         os.remove(marker)
-        speak(f"Auto read off for {name}.")
+        speak([f"Auto read off for {name}."], "auto off")
     else:
         os.makedirs(AUTO, exist_ok=True)
         open(marker, "w").close()
-        speak(f"Auto read on for {name}.")
+        speak([f"Auto read on for {name}."], "auto on")
 
 
 def read(terminal):
@@ -292,7 +362,7 @@ def read(terminal):
     claim()
     terminal = terminal or focused_terminal()
     if not terminal:
-        speak("No chat is in view.")
+        speak(["No chat is in view."], "note")
         return
     saved = os.path.join(SAVED, re.sub(r"[^\w.-]", "_", terminal) + ".json")
     try:
@@ -301,15 +371,13 @@ def read(terminal):
     except (OSError, ValueError, KeyError):
         text, approval = run([tool("hc"), "read", terminal, "--lines", "80"], timeout=10), False
     if not text.strip():
-        speak("That chat has nothing to read yet.")
+        speak(["That chat has nothing to read yet."], "note")
         return
-    sentence = sentence_for(terminal, text, approval)
-    log(f"read {terminal}: {sentence}")
-    speak(sentence)
+    speak(chunks_for(terminal, text, approval), f"read {terminal}")
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # --stop: exit through finally, removing the audio file
+    signal.signal(signal.SIGTERM, stop_helpers)  # --stop: end say and afplay, exit through finally (removes files)
     try:
         if len(sys.argv) > 1 and sys.argv[1] == "--read":
             read(sys.argv[2] if len(sys.argv) > 2 else None)

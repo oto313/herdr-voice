@@ -348,7 +348,7 @@ final class Realtime {
         task.resume()
         let handle = wire.capabilities.nativeResumption ? resumeHandle : nil
         resumedWithContext = handle != nil
-        send(.setup(instructions: voiceInstructions, voice: voice, resumeHandle: handle))
+        send(.setup(instructions: HerdrApp.enabled ? HerdrApp.instructions() : voiceInstructions, voice: voice, resumeHandle: handle))
         status = .live
         if hadSession || attempts > 0 {
             log("↻ reconnecting to \(provider.rawValue)")

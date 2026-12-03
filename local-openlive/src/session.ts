@@ -136,6 +136,25 @@ export class BridgeSession {
     this.history.length = 0;
     this.history.push({ role: "system", text: config.instructions });
     this.deps.emit({ type: "session.updated" });
+    this.warm(config);
+  }
+
+  /**
+   * Has the brain read the instructions and tool schemas (about 3,400 tokens) while nobody is talking, so its
+   * prompt cache holds them and the first reply only reads what was said. Without it the first "hi" of every
+   * session waited 12 s on a 9B model. One output token; failures don't matter (the reply just reads it all).
+   */
+  private warm(config: SessionUpdate): void {
+    const request: ChatRequest = {
+      model: this.deps.model ?? "qwen3.5:4b",
+      messages: [{ role: "system", text: config.instructions }],
+      tools: config.tools,
+      reasoningEffort: this.deps.reasoningEffort ?? "none",
+      maxTokens: 1,
+    };
+    void (async () => {
+      try { for await (const _ of this.deps.stream(request, new AbortController().signal)) { /* drain */ } } catch { /* ignore */ }
+    })();
   }
 
   private requireUtterance(epoch: number, id: string): void {
@@ -484,7 +503,9 @@ export function floatToPCM24(audio: Float32Array, sampleRate: number): Buffer {
 
 function validateToolCall(call: ToolCall, tools: ToolDef[]): void {
   const tool = tools.find((candidate) => candidate.name === call.name);
-  if (!tool) throw new Error(`unknown tool ${call.name}`);
+  // A small model sometimes calls a tool it wasn't given (one its instructions mentioned). Failing the reply made
+  // the voice go silent; Swift refuses any tool it doesn't offer with an error the model can say out loud instead.
+  if (!tool) return;
   let args: Record<string, unknown>;
   try {
     const parsed = JSON.parse(call.arguments || "{}");

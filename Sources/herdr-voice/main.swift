@@ -58,7 +58,7 @@ if args.count > 2, args[1] == "local", args[2] == "schemas" {
     let manifest = HerdrTools.toolManifest
     let object: [String: Any] = [
         "protocol_version": 1,
-        "instructions": voiceInstructions,
+        "instructions": HerdrApp.enabled ? HerdrApp.instructions() : voiceInstructions,
         "voice": env["HERDR_VOICE_VOICE"] ?? Provider.local.defaultVoice,
         "tools": HerdrTools.schemas,
         "tool_manifest": ["profile": manifest.profile.name, "count": manifest.profile.count,

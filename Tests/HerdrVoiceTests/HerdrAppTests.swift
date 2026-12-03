@@ -237,3 +237,12 @@ private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeH
     #expect(p.step(held: false) == .init(send: false, opened: false, closed: false))
     #expect(PushToTalk.enabled(["HERDR_VOICE_PUSH_TO_TALK": "1"]) && !PushToTalk.enabled([:]))
 }
+
+@Test func desktopInstructionsSendWorkToAChatAndNameOnlyRealTools() {
+    let text = HerdrApp.instructions(shell: false)
+    #expect(text.contains("How you speak") && text.contains("goes to a coding agent"))
+    for missing in ["run_shell", "create_worktree", "split_pane", "read_pane", "run_in_pane", "watch_pane"] {
+        #expect(!text.contains(missing), "mentions \(missing)")
+    }
+    #expect(HerdrApp.instructions(shell: true).contains("run_shell"))
+}

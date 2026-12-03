@@ -56,6 +56,33 @@ describe("BridgeSession", () => {
     await expect(session.handle({ type: "input.begin", epoch: 1, utterance_id: "u1" })).rejects.toThrow("session.update");
   });
 
+  it("has the brain read the instructions and tools when the session starts", async () => {
+    const requests: { messages: unknown[]; maxTokens?: number; tools?: unknown }[] = [];
+    const { session } = harness({ stream: async function* (request) { requests.push(request); } });
+    await session.handle(setup());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ maxTokens: 1, messages: [{ role: "system" }] });
+    expect(requests[0]!.tools).toBeDefined();
+  });
+
+  it("passes a call to a tool it wasn't given on to Swift, which refuses it, instead of going silent", async () => {
+    let turn = 0;
+    const { session, events } = harness({ stream: async function* (request) {
+      if (request.maxTokens === 1) return;
+      turn += 1;
+      yield { type: "tool_start", index: 0, id: "c9", name: "run_shell" };
+      yield { type: "tool_delta", index: 0, argsDelta: '{"command":"uname"}' };
+      yield { type: "tool_stop", index: 0 };
+      yield { type: "done", stopReason: "tool_calls" };
+    } });
+    await session.handle(setup());
+    await session.handle({ type: "conversation.text", epoch: 0, text: "os info", expects_reply: true });
+    await session.handle({ type: "response.create", epoch: 0 });
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(events).toContainEqual(expect.objectContaining({ type: "response.function_call_arguments.done", name: "run_shell" }));
+  });
+
   it("creates a microphone transcript only after committed PCM", async () => {
     const { session, events } = harness();
     await session.handle(setup());
@@ -86,7 +113,8 @@ describe("BridgeSession", () => {
 
   it("keeps every tool call answered, next to its call, when the user speaks while a tool runs", async () => {
     let turn = 0;
-    const { session } = harness({ stream: async function* () {
+    const { session } = harness({ stream: async function* (request) {
+      if (request.maxTokens === 1) return; // the warm-up on session.update isn't a turn
       turn += 1;
       if (turn === 1) {
         yield { type: "tool_start", index: 0, id: "c1", name: "list_agents" };
@@ -257,7 +285,8 @@ describe("BridgeSession", () => {
 
   it("trims only complete history groups so tool results are never orphaned", async () => {
     let turn = 0;
-    const { session } = harness({ stream: async function* () {
+    const { session } = harness({ stream: async function* (request) {
+      if (request.maxTokens === 1) return; // the warm-up on session.update isn't a turn
       turn += 1;
       if (turn === 1) {
         yield { type: "tool_start", index: 0, id: "c1", name: "list_agents" };

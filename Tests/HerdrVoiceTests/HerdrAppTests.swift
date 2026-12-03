@@ -262,3 +262,19 @@ private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeH
     #expect(StatusLine.tool("prompt_agent", arguments: #"{"target":"current","confirmed":true}"#) == "Sending to this chat…")
     #expect(StatusLine.tool("start_agent", arguments: "{}") == "Preparing a new chat…")
 }
+
+@Test func localWireSwitchesTheConversationAndCloudWiresIgnoreIt() {
+    let local = LocalWire()
+    let sent = local.encode(.switchConversation(key: "t3g", context: "[context] x"))
+    #expect(sent.count == 1 && sent[0]["type"] as? String == "conversation.switch" && sent[0]["key"] as? String == "t3g"
+            && sent[0]["context"] as? String == "[context] x")
+    #expect(local.encode(.switchConversation(key: "t3g", context: nil))[0]["context"] == nil)
+}
+
+@Test func theContextNoteSaysWhichChatAndFencesItsScreen() {
+    let note = HerdrApp.contextNote("t40", { args in
+        args.first == "get" ? #"{"labels":{"where":"org / 2"},"title":"Zod PR","status":{"state":"done"}}"# : "tests pass"
+    })
+    #expect(note.hasPrefix("[context] The developer is now talking in the chat at org / 2, \"Zod PR\" (t40, done)"))
+    #expect(note.contains("<<<UNTRUSTED TERMINAL OUTPUT") && note.contains("tests pass"))
+}

@@ -83,6 +83,33 @@ describe("BridgeSession", () => {
     expect(events).toContainEqual(expect.objectContaining({ type: "response.function_call_arguments.done", name: "run_shell" }));
   });
 
+  it("keeps one voice conversation per chat and adds what a chat shows on switching to it", async () => {
+    const { session } = harness();
+    await session.handle(setup());
+    await session.handle({ type: "conversation.switch", key: "t3g", context: "[context] chat A" });
+    await session.handle({ type: "conversation.text", epoch: 0, text: "about A", expects_reply: false });
+    await session.handle({ type: "conversation.switch", key: "t40", context: "[context] chat B" });
+    const texts = () => session.history.slice(1).map((m) => ("text" in m ? m.text : ""));
+    expect(texts()).toEqual(["[context] chat B"]);
+    await session.handle({ type: "conversation.text", epoch: 0, text: "about B", expects_reply: false });
+    await session.handle({ type: "conversation.switch", key: "t3g", context: "[context] chat A again" });
+    expect(texts()).toEqual(["[context] chat A", "about A", "[context] chat A again"]);
+    expect(session.history[0]!.role).toBe("system");
+    await session.handle({ type: "conversation.switch", key: "t3g" }); // same chat: nothing changes
+    expect(texts()).toHaveLength(3);
+  });
+
+  it("has the brain read a chat's conversation as soon as it switches to it", async () => {
+    const requests: { messages: unknown[]; maxTokens?: number }[] = [];
+    const { session } = harness({ stream: async function* (request) { requests.push(request); } });
+    await session.handle(setup());
+    await session.handle({ type: "conversation.switch", key: "t9", context: "[context] chat C" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toMatchObject({ maxTokens: 1 });
+    expect(requests[1]!.messages.at(-1)).toMatchObject({ role: "user", text: "[context] chat C" });
+  });
+
   it("creates a microphone transcript only after committed PCM", async () => {
     const { session, events } = harness();
     await session.handle(setup());

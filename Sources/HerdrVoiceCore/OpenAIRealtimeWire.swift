@@ -21,6 +21,8 @@ public final class OpenAIRealtimeWire: Wire {
             return [["type": "input_audio_buffer.append", "audio": b64]]
         case .clearInput:
             return [["type": "input_audio_buffer.clear"]]
+        case .switchConversation:
+            return []
         case .audioPaused:
             return [] // server VAD ends the turn from the trailing silence the gate already sent
         case let .userText(text, _):

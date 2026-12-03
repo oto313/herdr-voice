@@ -107,6 +107,10 @@ public final class LocalWire: Wire {
             return [["type": "response.cancel", "epoch": epoch]]
         case .truncate(let itemID, let audioEndMs):
             return [["type": "response.truncate", "epoch": epoch, "item_id": itemID, "audio_end_ms": audioEndMs]]
+        case .switchConversation(let key, let context):
+            var message: [String: Any] = ["type": "conversation.switch", "key": key]
+            if let context { message["context"] = context }
+            return [message]
         }
     }
 

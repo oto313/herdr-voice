@@ -61,6 +61,10 @@ final class Realtime {
     private var agentNames: [String: String] = [:]
     /// The agents being waited on, by name.
     var waitingOn: [String] { busyAgents.sorted().map { agentNames[$0] ?? $0 } }
+    /// The chat whose voice conversation the local bridge holds now (main queue only); nil after a new session.
+    private var conversationKey: String?
+    private var switchingConversation = false
+
     /// The hold-to-talk key is down.
     var talking: Bool { micShared.withLock { $0.talking } }
 
@@ -356,6 +360,7 @@ final class Realtime {
         task.resume()
         let handle = wire.capabilities.nativeResumption ? resumeHandle : nil
         resumedWithContext = handle != nil
+        conversationKey = nil // a new session starts with the bridge on no chat; the next speech picks one
         send(.setup(instructions: HerdrApp.enabled ? HerdrApp.instructions() : voiceInstructions, voice: voice, resumeHandle: handle))
         status = .live
         if hadSession || attempts > 0 {
@@ -660,6 +665,7 @@ final class Realtime {
             if !muted { awaitingReplySince = Date() }
             micShared.withLock { $0.midTurn = false }
         case .speechStarted:
+            syncConversation()
             speechOverlappedPlayback = audio.isSpeaking // before barge-in stops the playback below
             lastSpeechStart = Date()
             micShared.withLock { $0.midTurn = true }
@@ -885,6 +891,27 @@ final class Realtime {
                 }
                 // One reply once every call from this turn has answered, not one per call.
                 if self.replies.callFinished() { self.requestResponse() }
+            }
+        }
+    }
+
+    /// Local mode in the desktop app: when the developer starts talking while looking at another chat, the bridge
+    /// switches to that chat's own conversation and is told what the chat shows. Runs off the main queue (hc calls);
+    /// the switch lands while they're still speaking, well before their words are transcribed.
+    private func syncConversation() {
+        guard provider == .local, HerdrApp.enabled, !switchingConversation else { return }
+        switchingConversation = true
+        let known = conversationKey
+        let me = ProcessInfo.processInfo.environment["HC_TERMINAL_ID"]
+        DispatchQueue.global().async {
+            let current = HerdrApp.currentAgent(me: me)
+            let note = current.flatMap { $0 == known ? nil : HerdrApp.contextNote($0) }
+            DispatchQueue.main.async {
+                self.switchingConversation = false
+                guard let current, current != self.conversationKey, self.status == .live else { return }
+                self.conversationKey = current
+                self.send(.switchConversation(key: current, context: note))
+                log("💬 talking in \(self.agentNames[current] ?? HerdrApp.agentPlace(current))")
             }
         }
     }

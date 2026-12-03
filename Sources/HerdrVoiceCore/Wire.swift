@@ -24,6 +24,9 @@ public enum WireCommand {
     case cancelReply
     /// Only the first `audioEndMs` of item `itemID` was heard (barge-in).
     case truncate(itemID: String, audioEndMs: Int)
+    /// The developer is talking in another chat (agent): continue that chat's own voice conversation, with an
+    /// optional note on what the chat shows. Only the local bridge keeps per-chat histories; cloud wires ignore it.
+    case switchConversation(key: String, context: String?)
 }
 
 public struct ToolOutput: Equatable {

@@ -148,6 +148,18 @@ public enum HerdrApp {
     /// Prompts and new agents need a spoken yes unless HERDR_VOICE_CONFIRM_PROMPTS=0.
     public static func confirmsPrompts(_ env: [String: String]) -> Bool { env["HERDR_VOICE_CONFIRM_PROMPTS"] != "0" }
 
+    /// What the voice is told when the developer starts talking in a chat: where it is, what it's about, and its
+    /// recent screen (fenced as untrusted, like every terminal read).
+    public static func contextNote(_ address: String, _ hc: Runner = hc) -> String {
+        let o = object(hc(["get", address, "--json"]))
+        let place = (o?["labels"] as? [String: Any])?["where"] as? String ?? address
+        let title = o?["title"] as? String ?? ""
+        let status = statusText(o?["status"]) ?? "unknown"
+        return "[context] The developer is now talking in the chat at \(place)" + (title.isEmpty ? "" : ", \"\(title)\"")
+            + " (\(address), \(status)). This conversation is that chat's own: \"this chat\" and \"here\" mean it. Don't "
+            + "answer this note. Its recent screen:\n" + read(address, 15, hc)
+    }
+
     /// "~ / 1": where an agent sits, for the orb's caption.
     public static func agentPlace(_ address: String, _ hc: Runner = hc) -> String {
         (object(hc(["get", address, "--json"]))?["labels"] as? [String: Any])?["where"] as? String ?? address

@@ -21,7 +21,8 @@ export type WireMessage =
   | { type: "tool.outputs"; epoch: number; outputs: ToolOutput[] }
   | { type: "response.create"; epoch: number }
   | { type: "response.cancel"; epoch: number }
-  | { type: "response.truncate"; epoch: number; item_id: string; audio_end_ms: number };
+  | { type: "response.truncate"; epoch: number; item_id: string; audio_end_ms: number }
+  | { type: "conversation.switch"; key: string; context?: string };
 
 type SpeechResult = { audio: Float32Array; sampleRate: number };
 
@@ -45,6 +46,11 @@ type PendingTool = { name: string; epoch: number };
 // history is full made every reply re-read the whole conversation (15-20 s on a 9B model). It is trimmed in one
 // jump to TRIMMED_HISTORY instead: a full re-read about every tenth turn, over a short history.
 const MAX_HISTORY = 40;
+// One voice conversation per chat (agent) the developer talks in, kept for the helper's lifetime so a new session
+// (after a quiet close) picks a chat's conversation up again. Only non-system messages are kept.
+const MAX_CONVERSATIONS = 24;
+const MAX_CONTEXT_CHARS = 6_000;
+const conversations = new Map<string, Message[]>();
 const TRIMMED_HISTORY = 20;
 const MAX_INPUT_BYTES = 24_000 * 2 * 30;
 const MAX_TTS_CHUNKS = 12;
@@ -58,6 +64,8 @@ const UNFINISHED_TOOL = "No result yet: the user spoke before this call finished
 
 export class BridgeSession {
   public readonly history: Message[] = [];
+  /** The chat whose conversation `history` holds; "" before the first switch. */
+  private conversationKey = "";
   private config?: SessionUpdate;
   private epoch = 0;
   private utterance?: { id: string; epoch: number; chunks: Buffer[]; bytes: number };
@@ -122,6 +130,8 @@ export class BridgeSession {
       return;
     case "tool.outputs":
       return this.acceptToolOutputs(message.epoch, message.outputs);
+    case "conversation.switch":
+      return this.switchConversation(message.key, message.context);
     case "response.truncate":
       if (message.epoch !== this.epoch) return;
       return this.truncate(message.item_id, message.audio_end_ms);
@@ -135,8 +145,9 @@ export class BridgeSession {
     this.config = config;
     this.history.length = 0;
     this.history.push({ role: "system", text: config.instructions });
+    this.conversationKey = "";
     this.deps.emit({ type: "session.updated" });
-    this.warm(config);
+    this.warm(config, this.history);
   }
 
   /**
@@ -144,10 +155,10 @@ export class BridgeSession {
    * prompt cache holds them and the first reply only reads what was said. Without it the first "hi" of every
    * session waited 12 s on a 9B model. One output token; failures don't matter (the reply just reads it all).
    */
-  private warm(config: SessionUpdate): void {
+  private warm(config: SessionUpdate, messages: Message[]): void {
     const request: ChatRequest = {
       model: this.deps.model ?? "qwen3.5:4b",
-      messages: [{ role: "system", text: config.instructions }],
+      messages: [...messages],
       tools: config.tools,
       reasoningEffort: this.deps.reasoningEffort ?? "none",
       maxTokens: 1,
@@ -401,12 +412,35 @@ export class BridgeSession {
     this.trimHistory();
   }
 
+  /**
+   * The developer started talking in another chat: keep this conversation for when they come back, continue that
+   * chat's own, and add what the chat shows (fenced as untrusted terminal output by Swift).
+   */
+  private switchConversation(key: string, context?: string): void {
+    if (typeof key !== "string" || !key || key.length > 200) throw new Error("invalid conversation key");
+    if (key === this.conversationKey) return;
+    conversations.set(this.conversationKey, this.history.slice(1));
+    const restored = conversations.get(key) ?? [];
+    conversations.delete(key);
+    while (conversations.size >= MAX_CONVERSATIONS) conversations.delete(conversations.keys().next().value!);
+    this.history.splice(1, this.history.length - 1, ...restored);
+    this.conversationKey = key;
+    if (typeof context === "string" && context.trim()) {
+      this.pushHistory({ role: "user", text: context.slice(0, MAX_CONTEXT_CHARS) });
+    } else {
+      this.trimHistory();
+    }
+    // The developer is still talking: have the brain read this chat's conversation now, so the reply doesn't.
+    if (this.config) this.warm(this.config, this.history);
+  }
+
   private trimHistory(): void {
-    if (this.history.length <= MAX_HISTORY) return;
-    while (this.history.length > TRIMMED_HISTORY) {
-      const nextTurn = this.history.findIndex((entry, index) => index > 1 && entry.role === "user");
-      if (nextTurn < 0) break;
-      this.history.splice(1, nextTurn - 1);
+    if (this.history.length > MAX_HISTORY) {
+      while (this.history.length > TRIMMED_HISTORY) {
+        const nextTurn = this.history.findIndex((entry, index) => index > 1 && entry.role === "user");
+        if (nextTurn < 0) break;
+        this.history.splice(1, nextTurn - 1);
+      }
     }
     const calls = new Set<string>();
     const results = new Set<string>();

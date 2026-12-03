@@ -93,7 +93,7 @@ public final class GeminiLiveWire: Wire {
             return [["toolResponse": ["functionResponses": outputs.map {
                 ["id": $0.callID, "name": $0.name, "response": ["output": $0.output]] as [String: Any]
             }]]]
-        case .requestReply, .cancelReply, .truncate:
+        case .requestReply, .cancelReply, .truncate, .switchConversation:
             return [] // implicit replies; a reply can only be stopped locally; Gemini handles barge-in itself
         }
     }

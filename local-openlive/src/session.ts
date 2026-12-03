@@ -41,7 +41,11 @@ type SpokenChunk = { text: string; endMs: number };
 type SpokenItem = { chunks: SpokenChunk[]; message?: Extract<Message, { role: "assistant" }> };
 type PendingTool = { name: string; epoch: number };
 
-const MAX_HISTORY = 80;
+// The brain's prompt cache only reuses an unchanged prefix, so dropping the oldest turn one at a time once the
+// history is full made every reply re-read the whole conversation (15-20 s on a 9B model). It is trimmed in one
+// jump to TRIMMED_HISTORY instead: a full re-read about every tenth turn, over a short history.
+const MAX_HISTORY = 40;
+const TRIMMED_HISTORY = 20;
 const MAX_INPUT_BYTES = 24_000 * 2 * 30;
 const MAX_TTS_CHUNKS = 12;
 const MAX_SPOKEN_ITEMS = 20;
@@ -378,7 +382,8 @@ export class BridgeSession {
   }
 
   private trimHistory(): void {
-    while (this.history.length > MAX_HISTORY) {
+    if (this.history.length <= MAX_HISTORY) return;
+    while (this.history.length > TRIMMED_HISTORY) {
       const nextTurn = this.history.findIndex((entry, index) => index > 1 && entry.role === "user");
       if (nextTurn < 0) break;
       this.history.splice(1, nextTurn - 1);

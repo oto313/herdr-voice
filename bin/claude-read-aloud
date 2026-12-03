@@ -17,7 +17,7 @@ Claude Code's /voice dictation is the input side; this is the output side. Two m
 It never reads the whole message: the local Ollama model boils it down to what matters (the outcome, what failed,
 what's waiting on you), and macOS `say` speaks it, one at a time.
 
-Settings (environment):
+Settings (environment, or CLAUDE_READ_ALOUD_* lines in ~/.config/herdr-voice/config.env; the environment wins):
   CLAUDE_READ_ALOUD_MODEL   Ollama model for the summary (default qwen3.5:4b)
   CLAUDE_READ_ALOUD_VOICE   a `say -v` voice (default: the system voice)
   CLAUDE_READ_ALOUD_RATE    words per minute (default 200)
@@ -33,6 +33,20 @@ import sys
 import urllib.request
 
 HOME = os.path.expanduser("~")
+
+
+def load_config():
+    """CLAUDE_READ_ALOUD_* settings from config.env: hooks and Herdr don't pass the shell's environment."""
+    try:
+        for line in open(os.path.join(HOME, ".config/herdr-voice/config.env")):
+            key, _, value = line.strip().partition("=")
+            if key.startswith("CLAUDE_READ_ALOUD_") and value:
+                os.environ.setdefault(key, value.strip().strip('"'))
+    except OSError:
+        pass
+
+
+load_config()
 MUTE = os.path.join(HOME, ".config/herdr-voice/read-aloud-off")
 LOCK = os.path.join(HOME, ".cache/herdr-voice/read-aloud.lock")
 LOG = os.path.join(HOME, ".cache/herdr-voice/read-aloud.log")

@@ -27,7 +27,7 @@ export default class ReadAloud extends View {
         const command = await nextCommand();
         const terminal = focused()?.terminal ?? null;
         if (command === "read" && terminal) {
-          exec(SCRIPT(), ["--read", terminal], { timeout: 90000 }).catch(() => {});
+          exec(SCRIPT(), ["--read", terminal], { timeout: 180000 }).catch(() => {});
         } else if (command === "toggle") {
           await this.check(cx);
           await this.toggle(cx);

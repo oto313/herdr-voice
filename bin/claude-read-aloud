@@ -43,12 +43,27 @@ BIN = os.path.join(HOME, ".local/bin")
 MODEL = os.environ.get("CLAUDE_READ_ALOUD_MODEL", "qwen3.5:4b")
 OLLAMA = "http://127.0.0.1:11434/api/chat"
 
-PROMPT = (
-    "You turn a coding agent's message into ONE short spoken sentence for a developer who will not read it. "
-    "At most 18 words. Say only what matters: the outcome, anything that failed, and any question or decision "
-    "waiting for the developer. No code, file names, paths, URLs, commands, IDs or long numbers. No preamble, "
-    "no quotes, plain words."
-)
+# How much to say: "explain" (default) lets the developer understand the message without reading it; "short" is
+# one line. CLAUDE_READ_ALOUD_LENGTH picks.
+PROMPTS = {
+    "explain": (
+        "You explain a coding agent's message out loud to the developer who asked for the work, so they understand "
+        "it without reading it. Speak in plain, natural sentences, 4 to 6 of them, about 70 to 110 words: what the "
+        "agent did and why, what came out of it (results, what works now, what failed and the likely reason), "
+        "anything still open or risky, and exactly what the agent is asking or waiting for from the developer, if "
+        "anything. Keep the agent's meaning; leave out filler and step-by-step detail. Never read code, file names, "
+        "paths, URLs, commands, IDs or long numbers aloud; say what they are for instead. No lists, no markdown, "
+        "no preamble."
+    ),
+    "short": (
+        "You turn a coding agent's message into ONE short spoken sentence for a developer who will not read it. "
+        "At most 18 words. Say only what matters: the outcome, anything that failed, and any question or decision "
+        "waiting for the developer. No code, file names, paths, URLs, commands, IDs or long numbers. No preamble, "
+        "no quotes, plain words."
+    ),
+}
+LENGTH = os.environ.get("CLAUDE_READ_ALOUD_LENGTH", "explain")
+PROMPT = PROMPTS.get(LENGTH, PROMPTS["explain"])
 
 
 def log(line):
@@ -96,12 +111,12 @@ def summarize(text, approval):
     task = "This is an approval request; say what it wants to do." if approval else "This is the agent's final reply."
     body = json.dumps({
         "model": MODEL, "stream": False, "think": False, "keep_alive": -1,
-        "options": {"temperature": 0.2, "num_predict": 60},
+        "options": {"temperature": 0.2, "num_predict": 60 if LENGTH == "short" else 260},
         "messages": [{"role": "system", "content": PROMPT + " " + task}, {"role": "user", "content": text[-6000:]}],
     }).encode()
     try:
         req = urllib.request.Request(OLLAMA, body, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             out = json.load(r)["message"]["content"]
     except Exception as e:
         log(f"summary failed: {e}")
@@ -109,7 +124,7 @@ def summarize(text, approval):
     out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().strip('"')
     if not out:  # fall back to the first sentence, shortened
         first = re.split(r"(?<=[.!?])\s", re.sub(r"[`*#>\[\]_]", "", text).strip(), maxsplit=1)[0]
-        out = " ".join(first.split()[:18])
+        out = " ".join(first.split()[:18 if LENGTH == "short" else 80])
     return out
 
 
@@ -138,7 +153,7 @@ def speak(sentence):
         with open(SPEAKING, "w") as f:
             f.write(str(p.pid))
         try:
-            p.wait(timeout=60)
+            p.wait(timeout=180)
         finally:
             try:
                 if open(SPEAKING).read().strip() == str(p.pid):

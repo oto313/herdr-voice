@@ -6,6 +6,6 @@ Install: copy `read-aloud/` to `~/.config/herdr-app/mods/`, then add a block to 
 `{ "id": "read-aloud", "type": "block", "content": { "mod": "read-aloud" }, "size": { "px": 76 }, "resizable": false }`.
 
 Keys: add to the `global` section of `~/.config/herdr-app/keys.json`:
-`"cmd-alt-r": "read-aloud.read"` (read the chat in view once, again to stop) and
+`"cmd-alt-r": "read-aloud.read"` (explain the chat in view aloud, again to stop) and
 `"cmd-alt-shift-r": "read-aloud.toggle"` (auto-read on or off for it). Both are also in the command palette.
 No helper process is needed for these; `herdr-voice read-key` (global hotkeys outside Herdr) is optional.

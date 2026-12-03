@@ -121,9 +121,11 @@ public enum HerdrApp {
             return say(read(address, args["lines"] as? Int ?? HerdrTools.reportLines, hc))
         case "prompt_agent":
             let text = args["text"] as? String ?? ""
-            if !userInitiated, let stop = HerdrTools.confirmStep(name, action: "\(name):\(address):\(text)",
-                                                                question: "send \(target) this instruction: \(text)",
-                                                                confirmed: confirmed, gate) {
+            // Local speech recognition turns noise and the voice's own echo into words, and a small model can make an
+            // instruction out of them, so every prompt is read back for a spoken yes unless that's turned off.
+            if !userInitiated || confirmsPrompts(env), let stop = HerdrTools.confirmStep(
+                name, action: "\(name):\(address):\(text)",
+                question: "send \(agentLabel(address, hc)) this instruction: \(text)", confirmed: confirmed, gate) {
                 return say(stop)
             }
             return sendPrompt(address, text, hc)
@@ -138,6 +140,17 @@ public enum HerdrApp {
             let out = hc(["keys", address, key])
             return HerdrTools.Outcome(output: failed(out) ? out : "pressed \(key)", watch: address)
         }
+    }
+
+    /// Prompts and new agents need a spoken yes unless HERDR_VOICE_CONFIRM_PROMPTS=0.
+    public static func confirmsPrompts(_ env: [String: String]) -> Bool { env["HERDR_VOICE_CONFIRM_PROMPTS"] != "0" }
+
+    /// "~ / 1, CNC technical improvements": how the confirmation question names an agent.
+    static func agentLabel(_ address: String, _ hc: Runner) -> String {
+        let o = object(hc(["get", address, "--json"]))
+        let place = (o?["labels"] as? [String: Any])?["where"] as? String ?? address
+        let title = o?["title"] as? String ?? ""
+        return title.isEmpty ? place : "\(place), \(title)"
     }
 
     /// Pastes the instruction and waits only until the agent reacts, so the conversation isn't held for the whole turn.

@@ -152,3 +152,14 @@ private func get(_ state: String, turn: Int) -> String { #"{"status":{"app":"cla
     let a = HerdrApp.agents(ls)[1]
     #expect(a.row(current: true)["current"] as? Bool == true && a.row()["current"] == nil && a.row()["cwd"] == nil)
 }
+
+@Test func promptsNeedASpokenYesUnlessTurnedOff() {
+    let hc = FakeHC(gets: [get("done", turn: 21), get("working", turn: 22)])
+    let asked = HerdrApp.call("prompt_agent", ["target": "t3g", "text": "run the tests"], hc: hc.run, app: { _ in "{}" },
+                              gate: ConfirmGate(), env: [:])
+    #expect(asked.output.hasPrefix("CONFIRMATION REQUIRED") && asked.output.contains("run the tests"))
+    #expect(!hc.calls.contains { $0.first == "send" })
+    let off = HerdrApp.call("prompt_agent", ["target": "t3g", "text": "run the tests"], hc: hc.run, app: { _ in "{}" },
+                            gate: ConfirmGate(), env: ["HERDR_VOICE_CONFIRM_PROMPTS": "0"])
+    #expect(off.output == "sent; t3g is working")
+}

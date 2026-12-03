@@ -62,8 +62,9 @@ public final class ConfirmGate {
             // ponytail: English keyword heuristic; a "no" anywhere cancels, so mixed answers fail safe.
             let no = !words.isDisjoint(with: ["no", "nope", "don't", "cancel", "stop", "wait", "never", "not"])
             let yes = !words.isDisjoint(with: ["yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "correct",
-                                               "affirmative", "ok", "okay", "approve", "approved", "allow", "accept"])
-                || text.contains("go ahead")
+                                               "affirmative", "ok", "okay", "approve", "approved", "allow", "accept",
+                                               "send", "proceed"])
+                || text.contains("go ahead") || text.contains("do it")
             p.confirmed = yes && !no
             pending = p.confirmed ? p : nil
             lock.broadcast() // wake a confirmed call already waiting in `consume`

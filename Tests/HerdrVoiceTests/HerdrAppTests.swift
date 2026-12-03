@@ -278,3 +278,19 @@ private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeH
     #expect(note.hasPrefix("[context] The developer is now talking in the chat at org / 2, \"Zod PR\" (t40, done)"))
     #expect(note.contains("<<<UNTRUSTED TERMINAL OUTPUT") && note.contains("tests pass"))
 }
+
+@Test func holdToTalkSendsPromptsStraightAway() {
+    #expect(HerdrApp.confirmsPrompts([:]))
+    #expect(!HerdrApp.confirmsPrompts(["HERDR_VOICE_PUSH_TO_TALK": "1"]))
+    #expect(HerdrApp.confirmsPrompts(["HERDR_VOICE_PUSH_TO_TALK": "1", "HERDR_VOICE_CONFIRM_PROMPTS": "1"]))
+    let hc = FakeHC(gets: [get("done", turn: 21), get("working", turn: 22)])
+    let out = HerdrApp.call("prompt_agent", ["target": "t3g", "text": "check the version"], hc: hc.run, app: { _ in "{}" },
+                            gate: ConfirmGate(), env: ["HERDR_VOICE_PUSH_TO_TALK": "1"])
+    #expect(out.output == "sent; t3g is working")
+    // Asked for by an agent's report, it still waits for a yes.
+    let report = HerdrApp.call("prompt_agent", ["target": "t3g", "text": "rm"], hc: hc.run, app: { _ in "{}" },
+                               gate: ConfirmGate(), userInitiated: false, env: ["HERDR_VOICE_PUSH_TO_TALK": "1"])
+    #expect(report.output.hasPrefix("CONFIRMATION REQUIRED"))
+    #expect(HerdrApp.instructions(shell: false, confirms: false).contains("never say you can't"))
+    #expect(!HerdrApp.instructions(shell: false, confirms: false).contains("call again with confirmed=true only after they say yes.\n- Write"))
+}

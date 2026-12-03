@@ -266,7 +266,8 @@ extension HerdrApp {
     /// The voice's instructions with the desktop app's own "How you work": only the tools this backend offers (the
     /// shared text describes worktrees, panes and shell tools it doesn't have, and a small model tries to call them),
     /// and work on the computer goes to a chat, never done by the voice itself.
-    public static func instructions(_ base: String = voiceInstructions, shell: Bool = HerdrTools.shellEnabled) -> String {
+    public static func instructions(_ base: String = voiceInstructions, shell: Bool = HerdrTools.shellEnabled,
+                                    confirms: Bool = confirmsPrompts(ProcessInfo.processInfo.environment)) -> String {
         let speaking = base.components(separatedBy: "How you work:").first ?? base
         var work = """
 How you work:
@@ -279,8 +280,13 @@ message brings the answer, which you then summarize.
 - Call list_agents when you don't know which agent is meant. The one marked current is the one the developer is \
 looking at: "this chat", "here" or "the current one" mean it. Pick others by where they are or their title. If it is \
 still ambiguous, ask.
+\(confirms ? """
 - prompt_agent and start_agent ask the developer first: read back, in one short sentence, which agent gets what \
 (or where the new chat starts), and call again with confirmed=true only after they say yes.
+""" : """
+- prompt_agent and start_agent act at once when the developer asks: call them right away, then say in a few words \
+what you sent and to which chat. You can always send to a chat; never say you can't, and don't ask first.
+""")
 - Write each prompt as a clear instruction for the agent, not a transcript of what was said.
 - prompt_agent returns right away. Messages starting with [herdr] tell you an agent finished or needs approval; \
 answer them with the one- or two-sentence outcome or approval question described above.

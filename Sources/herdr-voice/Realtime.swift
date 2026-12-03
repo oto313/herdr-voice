@@ -666,7 +666,9 @@ final class Realtime {
             micShared.withLock { $0.midTurn = false }
         case .speechStarted:
             syncConversation()
-            speechOverlappedPlayback = audio.isSpeaking // before barge-in stops the playback below
+            // Before barge-in stops the playback below. With hold-to-talk, pressing the key is deliberate and the
+            // voice's echo can't get in, so talking over it still counts (a "yes" said while it reads back).
+            speechOverlappedPlayback = pushToTalk ? false : audio.isSpeaking
             lastSpeechStart = Date()
             micShared.withLock { $0.midTurn = true }
             awaitingReplySince = nil

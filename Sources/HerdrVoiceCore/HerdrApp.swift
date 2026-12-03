@@ -145,8 +145,17 @@ public enum HerdrApp {
         }
     }
 
-    /// Prompts and new agents need a spoken yes unless HERDR_VOICE_CONFIRM_PROMPTS=0.
-    public static func confirmsPrompts(_ env: [String: String]) -> Bool { env["HERDR_VOICE_CONFIRM_PROMPTS"] != "0" }
+    /// Whether the developer's own prompts and new chats wait for a spoken yes. With an open mic, noise and echo can
+    /// become words the model acts on, so yes; with hold-to-talk only what they said on purpose is heard, so they go
+    /// straight through. HERDR_VOICE_CONFIRM_PROMPTS=1 or 0 decides either way. Prompts an agent's report asked for
+    /// always wait for a yes.
+    public static func confirmsPrompts(_ env: [String: String]) -> Bool {
+        switch env["HERDR_VOICE_CONFIRM_PROMPTS"] {
+        case "0": return false
+        case "1": return true
+        default: return !PushToTalk.enabled(env)
+        }
+    }
 
     /// What the voice is told when the developer starts talking in a chat: where it is, what it's about, and its
     /// recent screen (fenced as untrusted, like every terminal read).

@@ -4,8 +4,10 @@ import HerdrVoiceCore
 // ponytail: Swift 5 language mode with main-queue confinement instead of actors; move to Swift 6 strict
 // concurrency if the session grows more shared state.
 
-// As a Herdr plugin, settings come from config.env in the plugin's config directory (see PluginConfig).
-if let dir = ProcessInfo.processInfo.environment["HERDR_PLUGIN_CONFIG_DIR"] {
+// As a Herdr plugin, settings come from config.env in the plugin's config directory (see PluginConfig). The Herdr
+// desktop app has no plugin directories, so there (and anywhere else) they come from ~/.config/herdr-voice.
+if let dir = ProcessInfo.processInfo.environment["HERDR_PLUGIN_CONFIG_DIR"]
+    ?? (NSHomeDirectory() as NSString).appendingPathComponent(".config/herdr-voice") as String? {
     let file = URL(fileURLWithPath: dir).appendingPathComponent(PluginConfig.fileName)
     if let text = try? String(contentsOf: file, encoding: .utf8) {
         let (settings, rejected) = PluginConfig.parse(text)

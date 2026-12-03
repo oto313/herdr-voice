@@ -18,12 +18,13 @@ public enum HerdrApp {
     }
 
     /// Tools this backend implements so far; the rest aren't offered to the model.
-    public static let tools: Set<String> = ["list_agents", "read_agent", "prompt_agent", "answer_agent", "focus", "run_shell"]
+    public static let tools: Set<String> = Set(["list_agents", "read_agent", "prompt_agent", "answer_agent", "focus", "run_shell"])
+        .union(layoutTools)
 
     public static func schemas(_ all: [[String: Any]]) -> [[String: Any]] {
         all.compactMap { schema in
             guard let name = schema["name"] as? String, tools.contains(name) else { return nil }
-            guard let text = descriptions[name] else { return schema }
+            guard let text = descriptions[name] ?? layoutDescriptions[name] else { return schema }
             var s = schema
             s["description"] = text
             return s
@@ -104,6 +105,8 @@ public enum HerdrApp {
             return say(json(ordered.map { $0.row(current: $0.address == current) }))
         case "focus":
             return say(focus(target, app))
+        case _ where layoutTools.contains(name):
+            return layoutCall(name, args, hc: hc, app: app, gate: gate, userInitiated: userInitiated, env: env)
         case "read_agent", "prompt_agent", "answer_agent":
             break
         default:

@@ -120,7 +120,7 @@ private func get(_ state: String, turn: Int) -> String { #"{"status":{"app":"cla
 
 @Test func onlyImplementedToolsAreOffered() {
     let names = HerdrApp.schemas(HerdrTools.schemas(includeShell: false)).compactMap { $0["name"] as? String }
-    #expect(Set(names) == ["list_agents", "read_agent", "prompt_agent", "answer_agent", "focus"])
+    #expect(Set(names) == Set(["list_agents", "read_agent", "prompt_agent", "answer_agent", "focus"]).union(HerdrApp.layoutTools))
 }
 
 @Test func approvingKeysStillNeedASpokenYes() {
@@ -162,4 +162,68 @@ private func get(_ state: String, turn: Int) -> String { #"{"status":{"app":"cla
     let off = HerdrApp.call("prompt_agent", ["target": "t3g", "text": "run the tests"], hc: hc.run, app: { _ in "{}" },
                             gate: ConfirmGate(), env: ["HERDR_VOICE_CONFIRM_PROMPTS": "0"])
     #expect(off.output == "sent; t3g is working")
+}
+
+private let layoutLs = #"{"spaces":["#
+    + #"{"id":"sp1","name":"~","folder":"/h","tabs":[{"id":"tb1","name":"1","terminals":[{"terminal":"t3g","pane":"p1","status":"done","app":"claude-code"}]},"#
+    + #"{"id":"tb7","name":"7","terminals":[{"terminal":"t4n","pane":"p9","app":"herdr-voice"}]}]},"#
+    + #"{"id":"sp2","name":"HCP-18283: Intake tests","folder":"/y","tabs":[{"id":"tb2","name":"2","terminals":[{"terminal":"t40","pane":"p2","status":"working","app":"claude-code"}]}]}]}"#
+
+/// Fake herdr-app: answers ls and status, records `do` commands, and says a new terminal t99 was made.
+private final class FakeApp {
+    var dos: [[String]] = []
+    func run(_ args: [String]) -> String {
+        switch args.first {
+        case "ls": return layoutLs
+        case "status": return #"{"space":"sp1","tab":"tb1","agent":"t3g"}"#
+        default: dos.append(args); return #"{"space":"sp1","tab":"tb9","terminal":"t99"}"#
+        }
+    }
+}
+
+private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeHC = FakeHC(gets: [get("idle", turn: 0)]),
+                  env: [String: String] = ["HC_TERMINAL_ID": "t4n", "HERDR_VOICE_CONFIRM_PROMPTS": "0"]) -> String {
+    HerdrApp.call(name, args, hc: hc.run, app: app.run, gate: ConfirmGate(), env: env).output
+}
+
+@Test func aNewChatOpensANewTabWhereTheDeveloperIs() {
+    let app = FakeApp()
+    let out = call("start_agent", ["kind": "claude", "prompt": "say hello"], app: app)
+    #expect(out.hasPrefix("started Claude Code in a new tab in ~ (t99)"))
+    #expect(app.dos.last == ["do", "tab.new", "--argv", #"["claude"]"#, "--focus", "false", "--space", "sp1", "--task", "say hello"])
+}
+
+@Test func aNewChatAsksFirstByDefault() {
+    let app = FakeApp()
+    let out = call("start_agent", ["kind": "codex"], app: app, env: ["HC_TERMINAL_ID": "t4n"])
+    #expect(out.hasPrefix("CONFIRMATION REQUIRED") && out.contains("start Codex in a new tab in ~"))
+    #expect(app.dos.isEmpty)
+}
+
+@Test func aNewAgentCanGoInAnotherSpaceAFolderOrASplit() {
+    let app = FakeApp()
+    _ = call("start_agent", ["kind": "claude", "workspace": "intake", "focus": true], app: app)
+    #expect(app.dos.last?.starts(with: ["do", "tab.new", "--space", "sp2", "--argv", #"["claude"]"#, "--focus", "true"]) == true)
+    _ = call("start_agent", ["kind": "claude", "cwd": "~/code/app", "label": "app"], app: app)
+    #expect(app.dos.last == ["do", "space.new", "--folder", NSHomeDirectory() + "/code/app", "--argv", #"["claude"]"#,
+                             "--focus", "false", "--name", "app"])
+    _ = call("start_agent", ["kind": "codex", "split": "intake 2", "direction": "right"], app: app)
+    #expect(app.dos.last == ["do", "pane.split", "--direction", "right", "--pane", "p2", "--argv", #"["codex"]"#])
+}
+
+@Test func worktreesAreRefusedForNow() {
+    #expect(call("start_agent", ["kind": "claude", "branch": "fix"], app: FakeApp()).contains("aren't available"))
+}
+
+@Test func theVoicesOwnTabAndSpaceCantBeClosed() {
+    let app = FakeApp()
+    #expect(call("close_tab", ["target": "~ / 7"], app: app).contains("holds herdr-voice itself"))
+    #expect(call("close_workspace", ["target": "~"], app: app).contains("holds herdr-voice itself"))
+    #expect(call("close_tab", ["target": "intake"], app: app).hasPrefix("CONFIRMATION REQUIRED"))
+    #expect(app.dos.isEmpty)
+}
+
+@Test func listWorkspacesMarksWhereTheDeveloperIs() {
+    let out = call("list_workspaces", [:], app: FakeApp())
+    #expect(out.contains(#""current":true"#) && out.contains("HCP-18283: Intake tests"))
 }

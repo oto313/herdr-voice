@@ -55,6 +55,8 @@ private func get(_ state: String, turn: Int) -> String { #"{"status":{"app":"cla
     #expect(pick("~ / 1") == "t3g")
     #expect(pick("HCP 18283 tab 2") == "t40")
     #expect(pick("intake 3") == "t41")
+    #expect(pick("the codex agent in the intake tests one") == "t41") // filler words don't have to match
+    #expect(pick("the agent") == nil) // nothing but filler matches nothing
     // "2" must be a whole number in the name, not a digit inside 18283.
     #expect(pick("2") == "t40")
     guard case .failure(let e) = HerdrApp.resolve("intake", in: agents) else { Issue.record("expected ambiguity"); return }

@@ -226,9 +226,9 @@ public enum HerdrApp {
         let q = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return .failure(.init(text: "error: say which agent")) }
         if let exact = agents.first(where: { $0.address.lowercased() == q || $0.place.lowercased() == q }) { return .success(exact) }
-        let words = q.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0 != "tab" && $0 != "space" }
+        let words = q.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !fillers.contains($0) }
         let hits = agents.filter { a in
-            let hay = (a.place + " " + a.title).lowercased()
+            let hay = (a.place + " " + a.title + " " + a.kind).lowercased()
             let tokens = Set(hay.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
             // Numbers must match a whole token ("2" isn't in "HCP-18283"); words may be part of one.
             return !words.isEmpty && words.allSatisfy { w in w.allSatisfy(\.isNumber) ? tokens.contains(w) : hay.contains(w) }
@@ -239,6 +239,10 @@ public enum HerdrApp {
         return .failure(.init(text: hits.isEmpty ? "error: no agent matches \(query); agents: \(list)"
                                                  : "ambiguous agent: \(list); ask which one"))
     }
+
+    /// Words people and models add around an agent's name ("the zod PR agent", "the one in tab 2").
+    static let fillers: Set<String> = ["the", "a", "an", "agent", "agents", "one", "tab", "space", "pane", "in", "on", "of",
+                                       "that", "this", "for", "with", "s"]
 
     // MARK: focus
 

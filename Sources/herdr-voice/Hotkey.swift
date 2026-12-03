@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 
 /// Global hotkeys through Carbon, which needs no Accessibility permission.
@@ -26,10 +27,32 @@ enum Hotkey {
 
     /// Hold-to-talk on the same key: `down(true)` when pressed, `down(false)` when released. Key repeat sends more
     /// presses, so the handler must treat them as one.
+    ///
+    /// Carbon's release event doesn't come when ⌥ or ⌘ is let go before the key, so while held the modifiers are
+    /// also checked every 30 ms: the turn ends when either is up, whichever way the keys were released.
     static func registerHold(_ down: @escaping (Bool) -> Void) {
         let keyCode = UInt32(ProcessInfo.processInfo.environment["HERDR_VOICE_HOTKEY_KEYCODE"] ?? "") ?? UInt32(kVK_ANSI_M)
-        if register(id: mute, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey), { down(true) }) {
-            releaseHandlers[mute] = { down(false) }
+        var held = false
+        var watch: Timer?
+        func release(_ why: String) {
+            guard held else { return }
+            held = false
+            watch?.invalidate()
+            watch = nil
+            debug("talk key released (\(why))")
+            down(false)
+        }
+        let press = {
+            guard !held else { return } // key repeat
+            held = true
+            debug("talk key pressed")
+            down(true)
+            watch = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { _ in
+                if !NSEvent.modifierFlags.isSuperset(of: [.option, .command]) { release("modifiers up") }
+            }
+        }
+        if register(id: mute, keyCode: keyCode, modifiers: UInt32(optionKey | cmdKey), press) {
+            releaseHandlers[mute] = { release("key up") }
         } else {
             log("⚠ could not register \(label); click the orb to mute and unmute")
         }

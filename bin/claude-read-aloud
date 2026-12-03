@@ -1,0 +1,131 @@
+#!/usr/bin/env python3 -I
+"""Claude Code hook: says in one short sentence what a chat finished, or that it needs approval.
+
+Claude Code's /voice dictation is the input side; this is the output side. Wire it as an async Stop hook and a
+Notification hook (matcher permission_prompt). It never reads the whole reply: the local Ollama model boils it down
+to what matters (the outcome, what failed, what's waiting on you), and macOS `say` speaks it, one at a time.
+
+Settings (environment):
+  CLAUDE_READ_ALOUD_MODEL   Ollama model for the summary (default qwen3.5:4b)
+  CLAUDE_READ_ALOUD_VOICE   a `say -v` voice (default: the system voice)
+  CLAUDE_READ_ALOUD_RATE    words per minute (default 200)
+  CLAUDE_READ_ALOUD_DRYRUN  1: print the sentence instead of speaking it
+Mute: touch ~/.config/herdr-voice/read-aloud-off (remove it to unmute).
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+HOME = os.path.expanduser("~")
+MUTE = os.path.join(HOME, ".config/herdr-voice/read-aloud-off")
+LOCK = os.path.join(HOME, ".cache/herdr-voice/read-aloud.lock")
+LOG = os.path.join(HOME, ".cache/herdr-voice/read-aloud.log")
+MODEL = os.environ.get("CLAUDE_READ_ALOUD_MODEL", "qwen3.5:4b")
+OLLAMA = "http://127.0.0.1:11434/api/chat"
+
+PROMPT = (
+    "You turn a coding agent's message into ONE short spoken sentence for a developer who will not read it. "
+    "At most 18 words. Say only what matters: the outcome, anything that failed, and any question or decision "
+    "waiting for the developer. No code, file names, paths, URLs, commands, IDs or long numbers. No preamble, "
+    "no quotes, plain words."
+)
+
+
+def log(line):
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a") as f:
+        f.write(line.rstrip() + "\n")
+
+
+def run(args, timeout=5):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def chat_name():
+    """How the developer knows this chat: its title, else its space and tab in Herdr."""
+    terminal = os.environ.get("HC_TERMINAL_ID")
+    if not terminal:
+        return ""
+    hc = os.path.join(HOME, ".local/bin/hc")
+    try:
+        info = json.loads(run([hc if os.path.exists(hc) else "hc", "get", terminal, "--json"]) or "{}")
+    except ValueError:
+        return ""
+    title = (info.get("title") or "").strip()
+    if title and title.lower() not in ("claude code", "codex"):
+        return title
+    where = (info.get("labels") or {}).get("where", "")
+    return where.replace(" / ", ", tab ")
+
+
+def summarize(text, approval):
+    task = "This is an approval request; say what it wants to do." if approval else "This is the agent's final reply."
+    body = json.dumps({
+        "model": MODEL, "stream": False, "think": False, "keep_alive": -1,
+        "options": {"temperature": 0.2, "num_predict": 60},
+        "messages": [{"role": "system", "content": PROMPT + " " + task}, {"role": "user", "content": text[-6000:]}],
+    }).encode()
+    try:
+        req = urllib.request.Request(OLLAMA, body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            out = json.load(r)["message"]["content"]
+    except Exception as e:
+        log(f"summary failed: {e}")
+        out = ""
+    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().strip('"')
+    if not out:  # fall back to the first sentence, shortened
+        first = re.split(r"(?<=[.!?])\s", re.sub(r"[`*#>\[\]_]", "", text).strip(), maxsplit=1)[0]
+        out = " ".join(first.split()[:18])
+    return out
+
+
+def speak(sentence):
+    if os.environ.get("CLAUDE_READ_ALOUD_DRYRUN") == "1":
+        print(sentence)
+        return
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    with open(LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one chat at a time, never over each other
+        args = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200")]
+        if os.environ.get("CLAUDE_READ_ALOUD_VOICE"):
+            args += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
+        subprocess.run(args + [sentence], timeout=60)
+
+
+def main():
+    event = json.load(sys.stdin)
+    if os.path.exists(MUTE):
+        return
+    kind = event.get("hook_event_name")
+    if kind == "Stop":
+        if event.get("stop_hook_active"):
+            return
+        text, approval = event.get("last_assistant_message") or "", False
+    elif kind == "Notification" and event.get("notification_type") == "permission_prompt":
+        text, approval = event.get("message") or "", True
+    else:
+        return
+    if not text.strip():
+        return
+    name = chat_name()
+    summary = summarize(text, approval)
+    if approval:
+        sentence = f"{name or 'A chat'} needs approval: {summary}"
+    else:
+        sentence = f"{name}: {summary}" if name else summary
+    log(f"{kind} {os.environ.get('HC_TERMINAL_ID', '-')}: {sentence}")
+    speak(sentence)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # a hook must never break the chat
+        log(f"error: {e}")

@@ -3,11 +3,12 @@
 // Auto-read (herdr-voice's claude-read-aloud) speaks a one-line summary of a chat each time it finishes, but only
 // for chats it's turned on for, and only while that chat is in view. The chip shows it for the focused chat: a
 // speaker in accent with "Auto" when on, a dimmed muted speaker when off, nothing when no chat is in view. A click
-// turns it on or off (the script says which aloud); ⌥⇧⌘R does the same from anywhere (herdr-voice read-key).
+// turns it on or off (the script says which aloud). Keys (keys.json, global): ⌥⌘R "read-aloud.read" reads the chat in
+// view once (again to stop), ⌥⇧⌘R "read-aloud.toggle" switches its auto-read. Also in the command palette.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { focused, readTextFile, exec, home, theme } from "herdr";
+import { focused, readTextFile, exec, home, theme, nextCommand } from "herdr";
 
 const SCRIPT = () => home() + "/repos/personal/herdr-voice/bin/claude-read-aloud";
 const marker = (terminal) => home() + "/.cache/herdr-voice/auto/" + terminal.replace(/[^\w.-]/g, "_");
@@ -19,6 +20,20 @@ export default class ReadAloud extends View {
     this.busy = false;
     this.check(cx);
     cx.timer.every(1000, (cx) => this.check(cx));
+    // Keys and palette entries: "read" speaks the chat in view once (a second press stops it), "toggle" switches its
+    // auto-read. Every shown copy gets them; the bottom bar holds one.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        const terminal = focused()?.terminal ?? null;
+        if (command === "read" && terminal) {
+          exec(SCRIPT(), ["--read", terminal], { timeout: 90000 }).catch(() => {});
+        } else if (command === "toggle") {
+          await this.check(cx);
+          await this.toggle(cx);
+        }
+      }
+    });
   }
 
   /** The chat in view and whether its marker exists; redraws only on a change. */

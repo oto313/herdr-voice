@@ -1,1 +1,16 @@
-{ "place": "none", "title": "read-aloud" }
+{
+  "place": "none",
+  "title": "read-aloud",
+  "palette": [
+    {
+      "title": "Read this chat aloud",
+      "command": "read-aloud.read",
+      "words": "speak summary voice"
+    },
+    {
+      "title": "Auto-read this chat on or off",
+      "command": "read-aloud.toggle",
+      "words": "speak voice auto read"
+    }
+  ]
+}

@@ -246,3 +246,19 @@ private func call(_ name: String, _ args: [String: Any], app: FakeApp, hc: FakeH
     }
     #expect(HerdrApp.instructions(shell: true).contains("run_shell"))
 }
+
+@Test func statusLineSaysWhatTheVoiceIsDoing() {
+    func line(_ change: (inout StatusLine.State) -> Void) -> String? {
+        var s = StatusLine.State(); change(&s); return StatusLine.text(s, key: "⌥⌘M")
+    }
+    #expect(line { $0.loading = true } == "Loading speech models…")
+    #expect(line { $0.talking = true; $0.speaking = true } == "Listening…") // the key wins over playback
+    #expect(line { $0.tool = "Sending to ~ / 1…"; $0.thinking = true } == "Sending to ~ / 1…")
+    #expect(line { $0.awaitingYes = true; $0.thinking = true } == "Waiting for your yes")
+    #expect(line { $0.waitingOn = ["~ / 1", "org / 2", "org / 3"] } == "Waiting for ~ / 1, org / 2 and 1 more to finish")
+    #expect(line { $0.thinking = true } == "Thinking…")
+    #expect(line { $0.muted = true; $0.holdToTalk = true } == nil) // hold-to-talk is muted between presses: no noise
+    #expect(line { _ in } == nil)
+    #expect(StatusLine.tool("prompt_agent", arguments: #"{"target":"current","confirmed":true}"#) == "Sending to this chat…")
+    #expect(StatusLine.tool("start_agent", arguments: "{}") == "Preparing a new chat…")
+}

@@ -23,6 +23,8 @@ final class Orb {
     private var lastReassertLog = Date.distantPast
     private static let sphereInset = size * 0.18
     private let panel: NSPanel
+    /// What speech recognition heard, beside the orb.
+    let caption = Caption()
     private let glow = CAGradientLayer()
     private let sphere = CALayer()
     private let base = CAGradientLayer()
@@ -204,7 +206,7 @@ final class Orb {
         }
         wantsVisible = true
         let origin = NSPoint(x: w.minX + 4, y: w.minY + 4)
-        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin); caption.follow(panel.frame) }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -235,6 +237,7 @@ final class Orb {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let f = screen?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(x: f.minX + 20, y: f.minY + 20))
+        caption.follow(panel.frame)
     }
 
     /// Drives the orb from a display link instead of a 60 Hz timer: frames follow the display, drop to 30 fps

@@ -148,6 +148,11 @@ public enum HerdrApp {
     /// Prompts and new agents need a spoken yes unless HERDR_VOICE_CONFIRM_PROMPTS=0.
     public static func confirmsPrompts(_ env: [String: String]) -> Bool { env["HERDR_VOICE_CONFIRM_PROMPTS"] != "0" }
 
+    /// "~ / 1": where an agent sits, for the orb's caption.
+    public static func agentPlace(_ address: String, _ hc: Runner = hc) -> String {
+        (object(hc(["get", address, "--json"]))?["labels"] as? [String: Any])?["where"] as? String ?? address
+    }
+
     /// "~ / 1, CNC technical improvements": how the confirmation question names an agent.
     static func agentLabel(_ address: String, _ hc: Runner) -> String {
         let o = object(hc(["get", address, "--json"]))

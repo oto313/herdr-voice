@@ -280,6 +280,9 @@ if session.pushToTalk {
     Hotkey.registerMute { session.toggleMute() }
 }
 
+// The caption beside the orb: what was recognized (its status line is set every frame below).
+session.onHeard = { text in orb.caption.showHeard(text.isEmpty ? "(nothing recognized)" : text) }
+
 // Pin the orb to the terminal window showing Herdr; HERDR_VOICE_ORB_PIN=0 keeps it in the screen corner.
 let windowTracker = WindowTracker()
 if env["HERDR_VOICE_ORB_PIN"] != "0" {
@@ -299,6 +302,20 @@ orb.run {
     let mood = Activity.mood(loading: loading, disconnected: session.status == .disconnected,
                              dormant: session.dormant, muted: session.muted, speaking: a.isSpeaking,
                              agentsWorking: !session.busyAgents.isEmpty, micQuiet: a.micLevel < 0.02)
+    var state = StatusLine.State()
+    state.loading = loading
+    state.connecting = session.status == .connecting
+    state.offline = session.status == .disconnected
+    state.dormant = session.dormant
+    state.muted = session.muted
+    state.holdToTalk = session.pushToTalk
+    state.talking = session.talking
+    state.speaking = a.isSpeaking
+    state.awaitingYes = ConfirmGate.shared.pendingAction != nil
+    state.tool = session.runningTool
+    state.thinking = session.status != .disconnected && session.thinking
+    state.waitingOn = session.waitingOn
+    orb.caption.setStatus(StatusLine.text(state, key: Hotkey.label))
     // Both directions at once: talking over the assistant shows your push and its core together.
     return Orb.Frame(mood: mood, mic: session.muted ? 0 : a.micLevel, voice: a.isSpeaking ? a.outLevel : 0,
                      thinking: loading || (session.status != .disconnected && session.thinking))

@@ -55,6 +55,14 @@ final class Realtime {
     /// Set when the developer stops talking, until the reply starts; expires in case no reply comes.
     private var awaitingReplySince: Date?
     private var toolsRunning = 0
+    /// The tool call running now, described for the orb's caption.
+    private(set) var runningTool: String?
+    /// How the developer knows each watched agent ("~ / 1"), for the orb's caption.
+    private var agentNames: [String: String] = [:]
+    /// The agents being waited on, by name.
+    var waitingOn: [String] { busyAgents.sorted().map { agentNames[$0] ?? $0 } }
+    /// The hold-to-talk key is down.
+    var talking: Bool { micShared.withLock { $0.talking } }
 
     /// Something is actively working: the voice model processing (between your speech and its voice, or
     /// between tool steps), a Herdr tool call running, or a coding agent busy with work you sent.
@@ -484,6 +492,9 @@ final class Realtime {
         s.cancel(with: .normalClosure, reason: nil)
     }
 
+    /// Each transcript of the developer's speech, for the orb's caption.
+    var onHeard: ((String) -> Void)?
+
     /// Hold-to-talk key down (true) or up (false).
     func talk(_ down: Bool) {
         let changed = micShared.withLock { state -> Bool in
@@ -630,6 +641,7 @@ final class Realtime {
             recap.replace(itemID: itemID, speaker: "voice", with: t)
         case .userTranscript(let t):
             log("you:   \(t.trimmingCharacters(in: .whitespacesAndNewlines))")
+            onHeard?(t.trimmingCharacters(in: .whitespacesAndNewlines))
             recap.add("you", t)
             if speechOverlappedPlayback {
                 log("… you spoke over the voice; that can't confirm anything (it may be its own echo). Say it again.")
@@ -852,11 +864,13 @@ final class Realtime {
         // Speech start comes from the mic via server VAD, so an injected report can't fake it.
         let userInitiated = lastSpeechStart > lastReport
         toolsRunning += 1
+        runningTool = StatusLine.tool(name, arguments: args)
         let id = connection
         DispatchQueue.global().async {
             let outcome = HerdrApp.dispatch(name, arguments: args, userInitiated: userInitiated)
             DispatchQueue.main.async {
                 self.toolsRunning -= 1
+                if self.toolsRunning == 0 { self.runningTool = nil }
                 if let target = outcome.watch { self.watch(target) }
                 if let pane = outcome.paneWatch { self.watchPane(pane) }
                 // A result for a call from a session that has since closed has nowhere to go.
@@ -877,6 +891,12 @@ final class Realtime {
 
     private func watch(_ target: String) {
         guard busyAgents.insert(target).inserted else { return }
+        if HerdrApp.enabled, agentNames[target] == nil {
+            DispatchQueue.global().async {
+                let name = HerdrApp.agentPlace(target)
+                DispatchQueue.main.async { self.agentNames[target] = name }
+            }
+        }
         HerdrApp.dispatchSettle(target) { report in
             DispatchQueue.main.async {
                 self.busyAgents.remove(target)

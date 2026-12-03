@@ -32,7 +32,9 @@ public enum HerdrApp {
 
     static let descriptions: [String: String] = [
         "list_agents": "List the coding agents running in Herdr: target (address like t3g), where (\"space / tab\"), "
-            + "kind, status (working, blocked, done, idle) and title. Refer to agents by where they are, not by address.",
+            + "kind, status (working, blocked, done, idle) and title. The one marked current is the agent the developer "
+            + "is looking at: \"this chat\", \"the current one\" or \"here\" mean that agent, and target \"current\" "
+            + "picks it. Refer to agents by where they are or their title, not by address.",
     ]
 
     // MARK: running hc and herdr-app
@@ -95,7 +97,11 @@ public enum HerdrApp {
 
         switch name {
         case "list_agents":
-            return say(json(loadAgents(hc, excluding: env["HC_TERMINAL_ID"]).map(\.row)))
+            let current = currentAgent(app, me: env["HC_TERMINAL_ID"])
+            let all = loadAgents(hc, excluding: env["HC_TERMINAL_ID"])
+            // The current agent first, so a model that guesses takes the right one.
+            let ordered = all.filter { $0.address == current } + all.filter { $0.address != current }
+            return say(json(ordered.map { $0.row(current: $0.address == current) }))
         case "focus":
             return say(focus(target, app))
         case "read_agent", "prompt_agent", "answer_agent":
@@ -105,7 +111,7 @@ public enum HerdrApp {
         }
 
         let address: String
-        switch resolve(target, in: loadAgents(hc, excluding: env["HC_TERMINAL_ID"])) {
+        switch resolve(target, in: loadAgents(hc, excluding: env["HC_TERMINAL_ID"]), current: currentAgent(app, me: env["HC_TERMINAL_ID"])) {
         case .success(let a): address = a.address
         case .failure(let e): return say(e.text)
         }
@@ -190,8 +196,11 @@ public enum HerdrApp {
             Agent(address: address, kind: kind, status: status, place: place, title: title.isEmpty ? self.title : title, cwd: cwd)
         }
 
-        var row: [String: Any] {
-            ["target": address, "where": place, "kind": kind, "status": status, "title": title, "cwd": cwd]
+        /// What the model sees: no folder paths, which cost tokens on every turn and rarely pick an agent.
+        func row(current: Bool = false) -> [String: Any] {
+            var r: [String: Any] = ["target": address, "where": place, "kind": kind, "status": status, "title": title]
+            if current { r["current"] = true }
+            return r
         }
     }
 
@@ -222,9 +231,17 @@ public enum HerdrApp {
 
     /// An address or name matches exactly; otherwise the words said must all appear in where the agent sits or its
     /// title, so "HCP 18283 tab 3" finds "HCP-18283: … / 3". More than one match is handed back to ask.
-    public static func resolve(_ query: String, in agents: [Agent]) -> Result<Agent, HerdrTools.FocusError> {
+    public static func resolve(_ query: String, in agents: [Agent], current: String? = nil) -> Result<Agent, HerdrTools.FocusError> {
         let q = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return .failure(.init(text: "error: say which agent")) }
+        // "current", "this chat", "the one I'm looking at": the focused agent.
+        let said = q.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !fillers.contains($0) }
+        if !said.isEmpty, said.allSatisfy(currentWords.contains) {
+            guard let current, let a = agents.first(where: { $0.address == current }) else {
+                return .failure(.init(text: "error: no agent is in view in Herdr; ask which one"))
+            }
+            return .success(a)
+        }
         if let exact = agents.first(where: { $0.address.lowercased() == q || $0.place.lowercased() == q }) { return .success(exact) }
         let words = q.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !fillers.contains($0) }
         let hits = agents.filter { a in
@@ -241,8 +258,37 @@ public enum HerdrApp {
     }
 
     /// Words people and models add around an agent's name ("the zod PR agent", "the one in tab 2").
+    static let currentWords: Set<String> = ["current", "currently", "this", "here", "focused", "active", "open", "now", "chat",
+                                            "session", "conversation", "i", "m", "am", "looking", "at", "see", "my", "selected"]
+
     static let fillers: Set<String> = ["the", "a", "an", "agent", "agents", "one", "tab", "space", "pane", "in", "on", "of",
                                        "that", "this", "for", "with", "s"]
+
+    // MARK: what the developer is looking at
+
+    private static let focusLock = NSLock()
+    private static var lastAgent: String?
+
+    /// The agent shown in Herdr's focused pane (`herdr-app status`). While the developer is in the voice's own pane,
+    /// or in a pane with no agent, it's the last agent they looked at.
+    public static func currentAgent(_ app: Runner = app, me: String?) -> String? {
+        let agent = object(app(["status"]))?["agent"] as? String
+        return focusLock.withLock {
+            if let agent, agent != me { lastAgent = agent }
+            return lastAgent
+        }
+    }
+
+    /// Notes the focused agent every 2 s, so "this chat" still means the last one looked at after clicking into the
+    /// voice pane to talk.
+    public static func trackFocus(me: String?) {
+        DispatchQueue.global(qos: .utility).async {
+            while true {
+                _ = currentAgent(me: me)
+                Thread.sleep(forTimeInterval: 2)
+            }
+        }
+    }
 
     // MARK: focus
 

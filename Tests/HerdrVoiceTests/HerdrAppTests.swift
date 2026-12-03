@@ -130,3 +130,25 @@ private func get(_ state: String, turn: Int) -> String { #"{"status":{"app":"cla
     #expect(out.output.hasPrefix("CONFIRMATION REQUIRED"))
     #expect(!hc.calls.contains { $0.first == "keys" })
 }
+
+@Test func currentMeansTheFocusedAgent() {
+    let agents = HerdrApp.agents(ls, excluding: "t45")
+    func pick(_ q: String, _ current: String?) -> String? { try? HerdrApp.resolve(q, in: agents, current: current).get().address }
+    #expect(pick("current", "t40") == "t40")
+    #expect(pick("this chat", "t40") == "t40")
+    #expect(pick("the one I'm looking at", "t41") == "t41")
+    #expect(pick("current", nil) == nil)
+    #expect(pick("intake 3", "t40") == "t41") // a name still wins over focus
+}
+
+@Test func theVoicePaneKeepsTheLastAgentCurrent() {
+    #expect(HerdrApp.currentAgent({ _ in #"{"agent":"t40"}"# }, me: "t45") == "t40")
+    #expect(HerdrApp.currentAgent({ _ in #"{"agent":"t45"}"# }, me: "t45") == "t40") // the voice's own pane
+    #expect(HerdrApp.currentAgent({ _ in #"{"agent":null}"# }, me: "t45") == "t40")  // a pane without an agent
+    #expect(HerdrApp.currentAgent({ _ in #"{"agent":"t41"}"# }, me: "t45") == "t41")
+}
+
+@Test func listRowsMarkTheCurrentAgentAndSkipPaths() {
+    let a = HerdrApp.agents(ls)[1]
+    #expect(a.row(current: true)["current"] as? Bool == true && a.row()["current"] == nil && a.row()["cwd"] == nil)
+}

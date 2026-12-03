@@ -197,6 +197,7 @@ let key = apiKey?.value ?? ""
 if let apiKey { log("🔑 \(provider.keyEnv) from the \(apiKey.source.rawValue)") } // where it came from, never the value
 if HerdrApp.enabled {
     log("🖥 Herdr desktop app: agents through hc, the window through herdr-app")
+    HerdrApp.trackFocus(me: env["HC_TERMINAL_ID"])
 } else if env["HERDR_ENV"] != "1" {
     log("⚠ not inside a Herdr pane; herdr commands will target the focused session and close tools are off")
 }

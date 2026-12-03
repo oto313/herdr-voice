@@ -23,6 +23,7 @@ Settings (environment, or CLAUDE_READ_ALOUD_* lines in ~/.config/herdr-voice/con
   CLAUDE_READ_ALOUD_MODEL   Ollama model for the summary (default qwen3.5:4b)
   CLAUDE_READ_ALOUD_VOICE   a `say -v` voice (default: the system voice)
   CLAUDE_READ_ALOUD_RATE    words per minute (default 200)
+  CLAUDE_READ_ALOUD_GAP_MS  pause between sentences in milliseconds (default 120)
   CLAUDE_READ_ALOUD_DRYRUN  1: print the sentence instead of speaking it
 Mute: touch ~/.config/herdr-voice/read-aloud-off (remove it to unmute).
 """
@@ -242,7 +243,7 @@ def sweep():
     """Removes audio files of runs that were stopped mid-render (the file can appear after their cleanup)."""
     folder = os.path.dirname(LOCK)
     for name in os.listdir(folder):
-        m = re.match(r"read-aloud-(\d+)-\d+\.aiff$", name)
+        m = re.match(r"read-aloud-(\d+)-\d+\.(aiff|wav)$", name)
         if not m:
             continue
         try:
@@ -254,10 +255,34 @@ def sweep():
                 pass
 
 
+def player():
+    """herdr-voice's gapless PCM player (herdr-voice pcm-play), beside this script's checkout or on PATH."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for candidate in (os.path.join(here, "../.build/release/herdr-voice"), os.path.join(BIN, "herdr-voice")):
+        if os.access(candidate, os.X_OK):
+            return [os.path.realpath(candidate), "pcm-play"]
+    return None
+
+
+def trimmed_pcm(path):
+    """A rendered sentence as raw 16-bit mono PCM, without the silence say pads it with: a short natural gap stays."""
+    import array
+    import wave
+    with wave.open(path, "rb") as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+    loud = [i for i, v in enumerate(samples) if abs(v) > 500]
+    if not loud:
+        return b""
+    gap = int(os.environ.get("CLAUDE_READ_ALOUD_GAP_MS", "120")) / 1000  # the pause between sentences
+    keep_before, keep_after = int(0.02 * 24000), int(gap * 24000)  # 20 ms lead-in
+    return samples[max(loud[0] - keep_before, 0):loud[-1] + keep_after].tobytes()
+
+
 def speak(chunks, label):
-    """Says the pieces as they come: each is rendered to a file while the one before it plays, so speech starts after
-    the first sentence, and nothing is synthesized while playing (that stuttered for a few milliseconds whenever the
-    Mac was briefly busy)."""
+    """Says the pieces as they come: each is rendered while the one before it plays, so speech starts after the
+    first sentence, and nothing is synthesized while playing (that stuttered whenever the Mac was briefly busy).
+    The sentences go to one gapless player as one stream, trimmed of say's padding, so there's no pause between
+    them beyond a natural one; afplay per sentence is the fallback without herdr-voice."""
     if os.environ.get("CLAUDE_READ_ALOUD_DRYRUN") == "1":
         text = " ".join(chunks)
         print(text)
@@ -272,7 +297,8 @@ def speak(chunks, label):
         if not os.path.exists(SPEAKING):  # stopped while waiting for the previous one to finish
             claim()
         sweep()
-        say = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200")]
+        say = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200"),
+               "--file-format=WAVE", "--data-format=LEI16@24000"]
         if os.environ.get("CLAUDE_READ_ALOUD_VOICE"):
             say += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
         ready = queue.Queue()
@@ -285,7 +311,7 @@ def speak(chunks, label):
                     if not chunk:
                         continue
                     spoken.append(chunk)
-                    audio = os.path.join(os.path.dirname(LOCK), f"read-aloud-{os.getpid()}-{i}.aiff")
+                    audio = os.path.join(os.path.dirname(LOCK), f"read-aloud-{os.getpid()}-{i}.wav")
                     files.append(audio)
                     if helper(say + ["-o", audio, chunk]) == 0:
                         ready.put(audio)
@@ -293,10 +319,24 @@ def speak(chunks, label):
                 ready.put(None)
 
         threading.Thread(target=render, daemon=True).start()
+        stream = None
+        command = player()
         try:
+            if command:
+                stream = subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True)
+                HELPERS.add(stream)
             while (audio := ready.get()) is not None:
-                helper(["afplay", audio])
+                if stream:
+                    stream.stdin.write(trimmed_pcm(audio))
+                    stream.stdin.flush()
+                else:
+                    helper(["afplay", audio])
+            if stream:
+                stream.stdin.close()
+                stream.wait(timeout=180)
         finally:
+            if stream:
+                HELPERS.discard(stream)
             release()
             for f in files:
                 try:

@@ -38,6 +38,7 @@ if args.count > 1 {
     case "uninstall-command": exit(uninstallCommand())
     case "stop": exit(stopRunning())
     case "read-key": runReadKey() // never returns
+    case "pcm-play": runPcmPlay() // never returns
     case "help", "--help", "-h":
         print("""
         herdr-voice                    start the voice (in Herdr: in a pane below this one)

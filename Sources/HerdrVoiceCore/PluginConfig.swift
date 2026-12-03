@@ -20,6 +20,8 @@ public enum PluginConfig {
             let key = line[..<eq].trimmingCharacters(in: .whitespaces)
             var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
             if value.count >= 2, let q = value.first, "\"'".contains(q), value.last == q { value = String(value.dropFirst().dropLast()) }
+            // claude-read-aloud's settings share this file; they're its own, not herdr-voice's, so skip them quietly.
+            if key.hasPrefix("CLAUDE_READ_ALOUD_") { continue }
             guard key.hasPrefix("HERDR_VOICE_"), key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else {
                 rejected.append(key)
                 continue

@@ -177,12 +177,9 @@ def explain(text, approval):
 
 
 def chunks_for(terminal, text, approval):
-    """What to say, in pieces: the chat's name first (it's ready at once), then the explanation as it comes."""
-    name = chat_name(terminal)
+    """What to say, in pieces: the explanation as it comes, without naming the chat (it's the one asked about)."""
     if approval:
-        yield f"{name or 'This chat'} needs approval."
-    elif name:
-        yield name + "."
+        yield "It needs your approval."
     yield from explain(text, approval)
 
 

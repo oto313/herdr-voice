@@ -195,7 +195,9 @@ guard provider == .local || provider.apiKey(environment: env) != nil else {
 let apiKey = provider.apiKey(environment: env)
 let key = apiKey?.value ?? ""
 if let apiKey { log("🔑 \(provider.keyEnv) from the \(apiKey.source.rawValue)") } // where it came from, never the value
-if env["HERDR_ENV"] != "1" {
+if HerdrApp.enabled {
+    log("🖥 Herdr desktop app: agents through hc, the window through herdr-app")
+} else if env["HERDR_ENV"] != "1" {
     log("⚠ not inside a Herdr pane; herdr commands will target the focused session and close tools are off")
 }
 

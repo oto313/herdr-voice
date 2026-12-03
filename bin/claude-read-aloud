@@ -10,6 +10,8 @@ Claude Code's /voice dictation is the input side; this is the output side. Two m
   terminal). With it on, the hook speaks that chat's summary as soon as it finishes, but only while it's the chat
   in view.
 
+  claude-read-aloud --stop: stops whatever is being read or prepared, and starts nothing.
+
   claude-read-aloud --read [terminal]: summarizes and speaks what the chat in view (or the given hc terminal) last
   said, or its screen if nothing was saved. Run again while it speaks to stop it. `herdr-voice read-key` binds it to
   a key.
@@ -154,15 +156,42 @@ def summarize(text, approval):
     return out
 
 
-def stop_speaking():
-    """True if something was being read (and is now stopped): a second press stops it."""
+def claim():
+    """Marks this run as the one reading (or preparing to): --stop then ends it, summary and all."""
+    os.makedirs(os.path.dirname(SPEAKING), exist_ok=True)
+    with open(SPEAKING, "w") as f:
+        f.write(str(os.getpid()))
+
+
+def release():
     try:
-        pid = int(open(SPEAKING).read().strip())
-        os.killpg(pid, 15)
-        os.remove(SPEAKING)
-        return True
+        pids = open(SPEAKING).read().split()
+        if pids and pids[0] == str(os.getpid()):
+            os.remove(SPEAKING)
+    except OSError:
+        pass
+
+
+def stop_speaking():
+    """True if something was being read or prepared (and is now stopped)."""
+    try:
+        pids = [int(p) for p in open(SPEAKING).read().split()]
     except (OSError, ValueError):
         return False
+    try:
+        os.remove(SPEAKING)
+    except OSError:
+        pass
+    stopped = False
+    for pid in reversed(pids):  # say first, then the run that started it
+        if pid == os.getpid():
+            continue
+        try:
+            os.killpg(pid, 15) if pid == pids[-1] and len(pids) > 1 else os.kill(pid, 15)
+            stopped = True
+        except OSError:
+            pass
+    return stopped
 
 
 def speak(sentence):
@@ -175,17 +204,15 @@ def speak(sentence):
         args = ["say", "-r", os.environ.get("CLAUDE_READ_ALOUD_RATE", "200")]
         if os.environ.get("CLAUDE_READ_ALOUD_VOICE"):
             args += ["-v", os.environ["CLAUDE_READ_ALOUD_VOICE"]]
+        if not os.path.exists(SPEAKING):  # stopped while waiting for the previous one to finish
+            claim()
         p = subprocess.Popen(args + [sentence], start_new_session=True)
-        with open(SPEAKING, "w") as f:
-            f.write(str(p.pid))
+        with open(SPEAKING, "a") as f:
+            f.write(" " + str(p.pid))
         try:
             p.wait(timeout=180)
         finally:
-            try:
-                if open(SPEAKING).read().strip() == str(p.pid):
-                    os.remove(SPEAKING)
-            except OSError:
-                pass
+            release()
 
 
 def sentence_for(terminal, text, approval):
@@ -217,6 +244,7 @@ def hook():
     auto = os.environ.get("CLAUDE_READ_ALOUD_AUTO") == "1" or (
         os.path.exists(auto_marker(terminal)) and focused_terminal() == terminal)
     if auto and not os.path.exists(MUTE):
+        claim()
         sentence = sentence_for(terminal, text, approval)
         log(f"{kind} {terminal}: {sentence}")
         speak(sentence)
@@ -247,6 +275,7 @@ def read(terminal):
     """Speak what the chat last said: its saved reply or approval request, else its screen."""
     if stop_speaking():
         return
+    claim()
     terminal = terminal or focused_terminal()
     if not terminal:
         speak("No chat is in view.")
@@ -269,6 +298,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) > 1 and sys.argv[1] == "--read":
             read(sys.argv[2] if len(sys.argv) > 2 else None)
+        elif len(sys.argv) > 1 and sys.argv[1] == "--stop":
+            stop_speaking()
         elif len(sys.argv) > 1 and sys.argv[1] == "--toggle-auto":
             toggle_auto(sys.argv[2] if len(sys.argv) > 2 else None)
         else:

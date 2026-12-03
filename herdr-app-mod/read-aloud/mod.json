@@ -11,6 +11,11 @@
       "title": "Auto-read this chat on or off",
       "command": "read-aloud.toggle",
       "words": "speak voice auto read"
+    },
+    {
+      "title": "Stop reading aloud",
+      "command": "read-aloud.stop",
+      "words": "speak voice quiet silence"
     }
   ]
 }
